@@ -171,6 +171,12 @@ review lại.
 - `no_match`: không có reference arXiv phù hợp, để ground truth rỗng;
 - `uncertain`: chỉ dùng tạm trong lúc review, không được giữ trong file final.
 
+Khi cross-review, reviewer nhập `Reviewer ID` một lần ở sidebar, chọn bộ lọc
+`Review = Pending review`, kiểm tra nhãn hiện tại rồi bấm `✓ Đã review`. ID
+reviewer được lưu ngay vào dòng hiện tại và phải khác `annotator`. Chỉ các nhãn
+`match` hoặc `no_match` mới có thể được xác nhận đã review. Nếu nhãn được sửa
+sau khi xác nhận, reviewer cũ sẽ bị xóa và dòng đó phải được review lại.
+
 Không nhập candidate giả, không dùng `None`, `null` hoặc chuỗi rỗng làm ID
 reference. Nếu title BibTeX thiếu, dùng author/year/DOI và thông tin reference
 để quyết định; không tự đoán title.
@@ -190,6 +196,200 @@ python -m src.matching.labeling validate \
 Chỉ dùng `labels_final.csv` cho các bước matching, feature engineering và
 đánh giá. Nếu lệnh báo lỗi, không sửa trực tiếp file final để bỏ qua lỗi; hãy
 sửa file review rồi chạy validate lại.
+
+## 6.1 Dry-run trước khi sinh feature
+
+Sau khi đã có `partition_manifest.csv` và
+`labels_manual_modeling.csv`, kiểm tra nhanh số record M2/M1 và candidate pair
+trước khi chạy feature engineering:
+
+```bash
+python -m src.matching.pipeline dry-run \
+  --data-root /path/to/data \
+  --partition-manifest /path/to/data/m3/manifests/partition_manifest.csv \
+  --labels /path/to/data/m3/labels/manual/labels_manual_modeling.csv \
+  --json-output /path/to/data/m3/validation-reports/dry-run.json
+```
+
+Dry-run chỉ đọc dữ liệu, không sinh feature và không thay đổi nhãn. Báo cáo
+hiển thị số publication, BibTeX record, reference có `ref_arxiv_id`, candidate
+pair và phân bố `match`/`no_match` theo từng range.
+
+## 6.2 Sinh feature cho M3
+
+Sau khi dry-run hợp lệ, sinh 26 feature không chứa nhãn bằng lệnh:
+
+```bash
+python -m src.matching.pipeline build-features \
+  --data-root /path/to/data \
+  --partition-manifest /path/to/data/m3/manifests/partition_manifest.csv \
+  --output-dir /path/to/data/m3/features \
+  --json-output /path/to/data/m3/validation-reports/feature-build.json
+```
+
+Pipeline luôn fit TF-IDF một lần trên toàn bộ publication `train`, sau đó
+dùng cùng vectorizer cho `train`, `valid` và `test`. Mỗi dòng JSONL có
+`feature_schema_version`, khóa candidate và đúng 26 giá trị trong `values`;
+không ghi `status` hay `groundtruth_arxiv_id`. Có thể giới hạn output bằng cách
+lặp `--range-id range-01`, nhưng việc fit vẫn dùng toàn bộ train để giữ schema
+đặc trưng nhất quán giữa các range.
+
+## 6.3 Huấn luyện baseline có thể tái sử dụng
+
+Sau khi feature đã được ghi vào M3, không cần dán lại đoạn Python dài. Module
+baseline tự đọc manifest, `labels_manual_modeling.csv` và các feature JSONL theo
+layout chuẩn. Từ thư mục gốc repository, chạy rule-based baseline:
+
+```bash
+python -m src.matching.baseline --model-type rule_based
+```
+
+Nếu thư mục dữ liệu không nằm ở `../data`, đặt biến môi trường một lần:
+
+```bash
+export M3_DATA_ROOT=/path/to/data
+python -m src.matching.baseline --model-type rule_based
+```
+
+Rule-based baseline không train model; nó tính điểm từ các feature theo
+`RuleWeights`, chọn threshold trên `valid`, đánh giá `test`, rồi ghi:
+
+```text
+$M3_DATA_ROOT/m3/models/baseline_rule_based.joblib
+$M3_DATA_ROOT/m3/evaluation-reports/baseline_rule_based.json
+```
+
+Sau đó chạy Logistic Regression và Random Forest để so sánh:
+
+```bash
+python -m src.matching.baseline --model-type logistic_regression
+python -m src.matching.baseline --model-type random_forest
+```
+
+Không dùng `test` để chọn threshold hoặc model; `test` chỉ được đánh giá sau
+khi quyết định đã được cố định trên `valid`.
+
+## 6.4 Automatic labeling pool
+
+Sau khi cố định rule-based threshold trên manual valid, chạy từ thư mục gốc:
+
+```bash
+python -m src.matching.auto_label --threshold 0.39
+```
+
+Lệnh đọc `input/member-paper-ids`, M2 BibTeX và M1 references; loại 25
+publication manual chính thức cùng 5 publication backup có `labels_final.csv`.
+Nó chọn ngẫu nhiên có seed 42 nhưng tái lập được 500 publication mỗi member
+(ít nhất 10% pool còn lại), gán toàn bộ BibTeX entries và ghi vào
+`data/m3/labels/automatic/` ba file: `labels_automatic.csv`,
+`partition_manifest_automatic.csv`, `auto_label_report.json`. Mỗi member có
+1 publication automatic valid, 1 test, còn lại train. Không trộn nhãn automatic
+với file manual; manifest automatic là phần bổ sung cho split chính thức.
+
+Cleaning policy `2.0` được dùng chung với feature generation: title/venue giữ
+Unicode và toán tử toán học; author được chuẩn hóa thành họ + initials; DOI
+được canonicalize; năm lấy từ publication year tường minh. Report ghi cả
+`cleaning_policy_version` và `feature_schema_version`. Khi thay đổi policy,
+chạy lại automatic labeling, feature generation, split chính thức, models,
+predictions và reports; giữ nguyên `labels_final.csv` đã review thủ công.
+
+Để thử nhanh với hai publication mỗi member và output tạm:
+
+```bash
+python -m src.matching.auto_label \
+  --max-publications-per-member 2 \
+  --output-dir /tmp/m3-auto-label-smoke
+```
+
+Bản thử sẽ có `coverage_met=false`; không dùng nó cho submission. Nhãn
+automatic là pseudo-label từ heuristic title/author/year/DOI nên cần báo cáo
+riêng chất lượng và không dùng làm bằng chứng độc lập về độ chính xác model.
+
+## 6.5 Ghép split manual và automatic
+
+```bash
+python -m src.matching.official_split
+```
+
+Lệnh kiểm tra không trùng publication/citation, đúng nguồn nhãn và mỗi member
+có đúng một publication manual và một publication automatic trong từng tập
+`valid`/`test`. Ba file gộp được ghi vào `data/m3/official/`:
+`partition_manifest.csv`, `labels_modeling.csv` và `split_report.json`.
+Các file manual và automatic gốc được giữ riêng để truy xuất nguồn.
+
+Feature cho split chính thức phải được tạo vào thư mục khác với bộ manual thử:
+
+```bash
+python -m src.matching.pipeline build-features \
+  --data-root ../data \
+  --partition-manifest ../data/m3/official/partition_manifest.csv \
+  --output-dir ../data/m3/official/features \
+  --json-output ../data/m3/official/feature_report.json
+```
+
+Khi feature chính thức đã hoàn tất, chạy baseline và train hai mô hình bằng:
+
+```bash
+python -m src.matching.official_model --model-type rule_based
+python -m src.matching.official_model --model-type logistic_regression
+python -m src.matching.official_model --model-type random_forest
+```
+
+Vì có hàng triệu candidate pairs, bước train giữ mỗi positive và negative khó
+nhất của từng BibTeX entry, được xác định bằng rule score; toàn bộ candidate
+vẫn được dùng khi xếp hạng valid/test. Threshold được chọn bằng manual valid.
+Báo cáo gồm MRR@5 và no-match F1 riêng cho manual/automatic và tổng hợp.
+Không sử dụng điểm automatic test để chọn mô hình cuối.
+Tiêu chí chọn model và tie-break chỉ dùng valid được ghi tại
+[`docs/m3_model_selection.md`](../../docs/m3_model_selection.md).
+
+Sau khi chọn mô hình bằng valid, xuất một dòng prediction cho mỗi BibTeX
+entry của split chính thức (bao gồm entry không có candidate):
+
+```bash
+python -m src.matching.official_predictions \
+  --model ../data/m3/official/models-v2/logistic_regression.joblib
+```
+
+Output mặc định gồm `data/m3/official/predictions.csv` và
+`data/m3/official/predictions/part-00000.parquet` theo schema M3. Có thể đổi
+đường dẫn bằng `--output` và `--parquet-output`. Cả hai chứa các cột
+`arxiv_id`, `partition`, `citation_key`, `groundtruth_arxiv_id`, `cand_1` đến
+`cand_5`.
+
+## 6.6 Đóng gói sáu bảng Parquet
+
+Xuất `papers`, `references` cho toàn bộ 25.000 publication được giao từ M1
+corpus; `elements`, `hierarchy`, `bibtex` từ M2 chính thức cho cùng phạm vi;
+và `predictions` từ M3 chỉ cho 2.525 publication thuộc tập matching:
+
+```bash
+python -m src.matching.official_dataset \
+  --output-root ../data/m3/official/source_tables
+```
+
+Sau đó tạo dataset riêng cho cả năm member, gồm dataset card và báo cáo
+kiểm định từng bộ:
+
+```bash
+python -m src.matching.official_package
+```
+
+Kết quả nằm trong `data/m3/official/member_datasets/<member_id>/`. Lệnh
+đóng gói dừng nếu một member không qua kiểm định. Khi chạy lại và chủ đích
+thay bộ đã có, thêm `--overwrite`. Các bộ này dùng để kiểm định phạm vi từng
+member.
+
+Tạo một gói chung để nộp, với `README.md` ở gốc và sáu bảng trong `data/`:
+
+```bash
+python -m src.matching.official_group_dataset
+```
+
+Gói mới nằm trong `data/m3/official/group_dataset/`; lệnh dừng nếu thư mục đã
+tồn tại. Truyền `--output-root ../data/m3/official/group_dataset-final` để tạo
+bản mới mà vẫn giữ gói cũ. Kiểm tra nội dung và kết quả cùng nhóm trước khi
+đăng công khai lên Hugging Face và gửi link qua Moodle.
 
 ## 7. Nguồn dữ liệu của bước `selection`
 

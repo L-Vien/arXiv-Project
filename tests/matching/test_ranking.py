@@ -7,6 +7,7 @@ from src.matching.ranking import (
     rank_candidates,
     rank_with_rule_baseline,
     rule_based_score,
+    score_with_rule_baseline,
 )
 
 
@@ -38,6 +39,13 @@ def test_rule_baseline_combines_features_and_orders_deterministic_ties():
     assert rule_based_score({"year_abs_diff": 1}) == pytest.approx(0.05)
 
 
+def test_rule_baseline_exposes_scores_before_grouping():
+    scored = score_with_rule_baseline([_feature("1801.00001", {"title_jaccard": 0.5})])
+
+    assert len(scored) == 1
+    assert scored[0].score == pytest.approx(0.2)
+
+
 def test_ranking_deduplicates_and_breaks_ties_by_title_then_id():
     ranked = rank_candidates(
         [
@@ -57,11 +65,19 @@ def test_ranking_deduplicates_and_breaks_ties_by_title_then_id():
 
 def test_tfidf_title_ranker_retrieves_matching_title_and_rejects_cross_publication():
     source_id = "2609.07834"
-    bibtex = BibtexRecord(source_id, "key", "article", title="Neural networks for vision")
-    training_bibtex = [BibtexRecord(source_id, "train", "article", title="Neural vision")]
+    bibtex = BibtexRecord(
+        source_id, "key", "article", title="Neural networks for vision"
+    )
+    training_bibtex = [
+        BibtexRecord(source_id, "train", "article", title="Neural vision")
+    ]
     training_references = [
-        ReferenceRecord(source_id, "1706.03762", ref_title="Neural networks for vision"),
-        ReferenceRecord(source_id, "1801.00001", ref_title="Classical database systems"),
+        ReferenceRecord(
+            source_id, "1706.03762", ref_title="Neural networks for vision"
+        ),
+        ReferenceRecord(
+            source_id, "1801.00001", ref_title="Classical database systems"
+        ),
     ]
     ranker = TfidfTitleRanker().fit(training_bibtex, training_references)
 

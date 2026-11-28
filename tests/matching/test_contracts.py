@@ -1,6 +1,12 @@
 import pytest
 
-from src.matching.contracts import LabelRecord, LabelSource, LabelStatus, PredictionRow, normalize_arxiv_id
+from src.matching.contracts import (
+    LabelRecord,
+    LabelSource,
+    LabelStatus,
+    PredictionRow,
+    normalize_arxiv_id,
+)
 
 
 @pytest.mark.parametrize(
@@ -8,6 +14,9 @@ from src.matching.contracts import LabelRecord, LabelSource, LabelStatus, Predic
     [
         ("arXiv:2609.7834v2", "2609.07834"),
         ("https://arxiv.org/abs/1706.03762v7", "1706.03762"),
+        ("1009.4203", "1009.4203"),
+        ("1009.04203", "1009.4203"),
+        ("1501.00001", "1501.00001"),
         ("hep-th/9901001v2", "hep-th/9901001"),
         (" null ", None),
     ],

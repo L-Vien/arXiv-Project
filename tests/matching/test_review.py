@@ -5,9 +5,11 @@ import pytest
 
 from src.matching.review import (
     load_resume_table,
-    prepare_review_bundle,
+    mark_reviewed,
     prefill_no_candidate_labels,
+    prepare_review_bundle,
     save_review_table,
+    set_manual_label,
 )
 
 
@@ -40,6 +42,46 @@ def test_prefill_only_blank_rows_without_candidates():
     assert result.loc[0, "status"] == "no_match"
     assert result.loc[1, "status"] == ""
     assert result.loc[2, "status"] == "no_match"
+
+
+def test_mark_reviewed_records_the_independent_reviewer():
+    labels = pd.DataFrame([_row("2609.00001", "key", [], status="no_match")])
+
+    mark_reviewed(labels, 0, "reviewer-2")
+
+    assert labels.loc[0, "reviewer"] == "reviewer-2"
+
+
+def test_mark_reviewed_rejects_an_empty_reviewer_id():
+    labels = pd.DataFrame([_row("2609.00001", "key", [], status="no_match")])
+
+    with pytest.raises(ValueError, match="Reviewer ID is required"):
+        mark_reviewed(labels, 0, "   ")
+
+
+def test_mark_reviewed_requires_a_different_person_from_the_annotator():
+    labels = pd.DataFrame([_row("2609.00001", "key", [], status="no_match")])
+
+    with pytest.raises(ValueError, match="must differ from annotator"):
+        mark_reviewed(labels, 0, "member")
+
+
+def test_mark_reviewed_rejects_a_non_final_label():
+    labels = pd.DataFrame([_row("2609.00001", "key", [], status="uncertain")])
+
+    with pytest.raises(ValueError, match="match or no_match"):
+        mark_reviewed(labels, 0, "reviewer-2")
+
+
+def test_changing_a_label_clears_its_previous_review():
+    labels = pd.DataFrame([_row("2609.00001", "key", [], status="no_match")])
+    labels.loc[0, "reviewer"] = "reviewer-2"
+
+    set_manual_label(labels, 0, "match", "1706.03762")
+
+    assert labels.loc[0, "status"] == "match"
+    assert labels.loc[0, "groundtruth_arxiv_id"] == "1706.03762"
+    assert labels.loc[0, "reviewer"] == ""
 
 
 def test_prepare_review_bundle_writes_master_publication_files_and_summary(tmp_path):

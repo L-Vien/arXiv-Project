@@ -13,8 +13,10 @@ try:
     from .review import (
         candidate_count,
         load_resume_table,
+        mark_reviewed,
         parse_candidates,
         save_review_table,
+        set_manual_label,
     )
 except ImportError:
     project_root = str(Path(__file__).resolve().parents[2])
@@ -23,8 +25,10 @@ except ImportError:
     from src.matching.review import (
         candidate_count,
         load_resume_table,
+        mark_reviewed,
         parse_candidates,
         save_review_table,
+        set_manual_label,
     )
 
 
@@ -76,15 +80,6 @@ def _save_widget_value(
     _save_state(output_path)
 
 
-def _set_label(row_index: int, status: str, groundtruth: str = "") -> None:
-    labels = st.session_state.labels
-    labels.at[row_index, "status"] = status
-    labels.at[row_index, "groundtruth_arxiv_id"] = groundtruth
-    labels.at[row_index, "label_source"] = "manual"
-    if "reviewer" in labels.columns and not str(labels.at[row_index, "reviewer"]).strip():
-        labels.at[row_index, "reviewer"] = ""
-
-
 def _next_pending_row(labels: pd.DataFrame, start: int, row_indexes: list[int]) -> int:
     for position in range(start + 1, len(row_indexes)):
         row_index = row_indexes[position]
@@ -100,6 +95,14 @@ def _first_pending_position(labels: pd.DataFrame, row_indexes: list[int]) -> int
         if not str(labels.at[row_index, "status"]).strip():
             return position
     return 0
+
+
+def _next_unreviewed_row(labels: pd.DataFrame, start: int, row_indexes: list[int]) -> int:
+    for position in range(start + 1, len(row_indexes)):
+        row_index = row_indexes[position]
+        if not str(labels.at[row_index, "reviewer"]).strip():
+            return position
+    return min(start + 1, len(row_indexes) - 1)
 
 
 def _inject_sticky_bibtex_style() -> None:
@@ -168,6 +171,11 @@ def main() -> None:
         output_default = str(args.output or input_path.with_name("labels_completed.csv"))
         output_text = st.text_input("Output CSV path", value=output_default)
         output_path = Path(output_text).expanduser()
+        reviewer_id = st.text_input(
+            "Reviewer ID",
+            key="reviewer_id",
+            help="Nhập một lần cho phiên review. ID phải khác annotator.",
+        ).strip()
 
     try:
         _load_state(input_path, output_path)
@@ -185,6 +193,7 @@ def main() -> None:
     with st.sidebar:
         publication = st.selectbox("Publication", publication_values)
         status_filter = st.selectbox("Status", ["All", "Pending", "match", "no_match", "uncertain"])
+        review_filter = st.selectbox("Review", ["All", "Pending review", "Reviewed"])
         candidates_only = st.checkbox("Chỉ hiện entry có candidate", value=False)
         filtered = labels
         if publication != "All":
@@ -193,6 +202,10 @@ def main() -> None:
             filtered = filtered[filtered["status"].astype(str).str.strip() == ""]
         elif status_filter != "All":
             filtered = filtered[filtered["status"].astype(str).str.strip() == status_filter]
+        if review_filter == "Pending review":
+            filtered = filtered[filtered["reviewer"].astype(str).str.strip() == ""]
+        elif review_filter == "Reviewed":
+            filtered = filtered[filtered["reviewer"].astype(str).str.strip() != ""]
         if candidates_only:
             filtered = filtered[filtered.apply(candidate_count, axis=1) > 0]
 
@@ -201,7 +214,7 @@ def main() -> None:
         st.success("Không có entry nào phù hợp bộ lọc.")
         return
 
-    active_filter = (publication, status_filter, candidates_only)
+    active_filter = (publication, status_filter, review_filter, candidates_only)
     if st.session_state.get("active_filter") != active_filter:
         st.session_state.active_filter = active_filter
         st.session_state.current_row = _first_pending_position(labels, row_indexes)
@@ -224,8 +237,11 @@ def main() -> None:
     )
     candidates = parse_candidates(row.get("candidates_json", "[]"))
     completed = labels["status"].astype(str).str.strip().ne("").sum()
+    reviewed = labels["reviewer"].astype(str).str.strip().ne("").sum()
     st.progress(completed / len(labels) if len(labels) else 0)
     st.write(f"Entry {int(current_position) + 1}/{len(row_indexes)} trong bộ lọc · {completed}/{len(labels)} đã gán nhãn")
+    st.progress(reviewed / len(labels) if len(labels) else 0)
+    st.write(f"{reviewed}/{len(labels)} entry đã review")
 
     left, right = st.columns([1, 2])
     with left:
@@ -247,6 +263,23 @@ def main() -> None:
             f"{_display(row.get('bibtex_journal')) or '—'}"
         )
         st.write(f"**Current status:** `{_display(row.get('status')) or 'pending'}`")
+        st.write(f"**Reviewed by:** `{_display(row.get('reviewer')) or 'chưa review'}`")
+        if st.button("✓ Đã review", type="primary", use_container_width=True):
+            try:
+                mark_reviewed(labels, row_index, reviewer_id)
+            except ValueError as exc:
+                st.error(str(exc))
+            else:
+                _save_state(output_path)
+                if review_filter == "Pending review":
+                    st.session_state.current_row = int(current_position)
+                else:
+                    st.session_state.current_row = _next_unreviewed_row(
+                        labels,
+                        int(current_position),
+                        row_indexes,
+                    )
+                st.rerun()
         confidence_options = ["", "high", "medium", "low"]
         current_confidence = _display(row.get("confidence"))
         confidence_key = f"confidence:{widget_scope}"
@@ -316,7 +349,7 @@ def main() -> None:
                             f"{_display(candidate.get('ref_submission_date')) or '—'}"
                         )
                         if st.button("Chọn candidate này", key=f"match_{row_index}_{number}", use_container_width=True):
-                            _set_label(row_index, "match", ref_id)
+                            set_manual_label(labels, row_index, "match", ref_id)
                             labels.at[row_index, "confidence"] = confidence
                             labels.at[row_index, "notes"] = notes
                             _save_state(output_path)
@@ -326,7 +359,7 @@ def main() -> None:
         no_match_col, uncertain_col = st.columns(2)
         with no_match_col:
             if st.button("No match", use_container_width=True):
-                _set_label(row_index, "no_match")
+                set_manual_label(labels, row_index, "no_match")
                 labels.at[row_index, "confidence"] = confidence
                 labels.at[row_index, "notes"] = notes
                 _save_state(output_path)
@@ -334,7 +367,7 @@ def main() -> None:
                 st.rerun()
         with uncertain_col:
             if st.button("Uncertain", use_container_width=True):
-                _set_label(row_index, "uncertain")
+                set_manual_label(labels, row_index, "uncertain")
                 labels.at[row_index, "confidence"] = confidence
                 labels.at[row_index, "notes"] = notes
                 _save_state(output_path)

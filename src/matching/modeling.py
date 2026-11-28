@@ -2,22 +2,21 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import math
-from typing import Iterable, Literal, Protocol
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Literal, Protocol
 
 from .contracts import FeatureRow, LabelRecord, LabelStatus, Partition
 from .ranking import ScoredCandidate
 
-
-ModelType = Literal["logistic_regression", "random_forest"]
+ModelType = Literal["rule_based", "logistic_regression", "random_forest"]
 
 
 class _ProbabilisticEstimator(Protocol):
     classes_: object
 
-    def predict_proba(self, values: object) -> object:
-        ...
+    def predict_proba(self, values: object) -> object: ...
 
 
 @dataclass(frozen=True)
@@ -33,7 +32,9 @@ class SupervisedRanker:
         rows = list(features)
         if not rows:
             return []
-        if any(row.feature_schema_version != self.feature_schema_version for row in rows):
+        if any(
+            row.feature_schema_version != self.feature_schema_version for row in rows
+        ):
             raise ValueError("feature schema version does not match the trained model")
         matrix = _feature_matrix(rows, self.feature_names)
         probabilities = self.estimator.predict_proba(matrix)
@@ -81,9 +82,7 @@ def _feature_matrix(
         values = []
         for name in feature_names:
             raw_value = row.values.get(name, 0)
-            if isinstance(raw_value, bool):
-                value = float(raw_value)
-            elif isinstance(raw_value, (int, float)):
+            if isinstance(raw_value, (bool, int, float)):
                 value = float(raw_value)
             else:
                 raise TypeError(f"feature {name!r} must be numeric")
@@ -134,12 +133,15 @@ def train_supervised_ranker(
     labeled_groups = {
         query: rows
         for query, rows in groups.items()
-        if query in label_by_query and label_by_query[query].status is not LabelStatus.UNCERTAIN
+        if query in label_by_query
+        and label_by_query[query].status is not LabelStatus.UNCERTAIN
     }
     if not labeled_groups:
         raise ValueError("no labeled training citations have candidate feature rows")
 
-    versions = {row.feature_schema_version for rows in labeled_groups.values() for row in rows}
+    versions = {
+        row.feature_schema_version for rows in labeled_groups.values() for row in rows
+    }
     if len(versions) != 1:
         raise ValueError("training rows must use exactly one feature schema version")
     feature_schema_version = next(iter(versions))
@@ -149,8 +151,13 @@ def train_supervised_ranker(
     for query, rows in labeled_groups.items():
         label = label_by_query[query]
         candidate_ids = {row.ref_arxiv_id for row in rows}
-        if label.status is LabelStatus.MATCH and label.groundtruth_arxiv_id not in candidate_ids:
-            raise ValueError(f"ground-truth reference is missing from candidates for citation: {query}")
+        if (
+            label.status is LabelStatus.MATCH
+            and label.groundtruth_arxiv_id not in candidate_ids
+        ):
+            raise ValueError(
+                f"ground-truth reference is missing from candidates for citation: {query}"
+            )
         for row in rows:
             training_examples.append(row)
             targets.append(
@@ -161,7 +168,9 @@ def train_supervised_ranker(
             )
 
     if set(targets) != {0, 1}:
-        raise ValueError("training data must contain both match and non-match candidates")
+        raise ValueError(
+            "training data must contain both match and non-match candidates"
+        )
     feature_names = tuple(
         sorted({name for row in training_examples for name in row.values})
     )

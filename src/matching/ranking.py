@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import math
-from typing import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 
 from .contracts import BibtexRecord, FeatureRow, ReferenceRecord, normalize_arxiv_id
-
 
 QueryKey = tuple[str, str]
 FeatureValues = Mapping[str, float | int | bool]
@@ -53,12 +52,18 @@ class RuleWeights:
 
     def __post_init__(self) -> None:
         weights = (self.title, self.author, self.year, self.doi)
-        if any(isinstance(weight, bool) or not isinstance(weight, (int, float)) for weight in weights):
+        if any(
+            isinstance(weight, bool) or not isinstance(weight, (int, float))
+            for weight in weights
+        ):
             raise TypeError("rule weights must be numbers")
         if any(not math.isfinite(weight) or weight < 0 for weight in weights):
             raise ValueError("rule weights must be finite and non-negative")
         if sum(weights) <= 0:
             raise ValueError("at least one rule weight must be positive")
+
+
+_DEFAULT_RULE_WEIGHTS = RuleWeights()
 
 
 def _feature_values(features: FeatureRow | FeatureValues) -> FeatureValues:
@@ -80,7 +85,7 @@ def _signal(values: FeatureValues, names: Sequence[str]) -> float:
 def rule_based_score(
     features: FeatureRow | FeatureValues,
     *,
-    weights: RuleWeights = RuleWeights(),
+    weights: RuleWeights = _DEFAULT_RULE_WEIGHTS,
 ) -> float:
     """Combine the versioned title, author, year, and DOI feature families."""
 
@@ -130,7 +135,9 @@ def _candidate_title_signal(features: FeatureRow) -> float:
     )
 
 
-def _sort_and_deduplicate(candidates: Iterable[ScoredCandidate]) -> list[ScoredCandidate]:
+def _sort_and_deduplicate(
+    candidates: Iterable[ScoredCandidate],
+) -> list[ScoredCandidate]:
     best_by_reference: dict[str, ScoredCandidate] = {}
     for candidate in candidates:
         previous = best_by_reference.get(candidate.ref_arxiv_id)
@@ -186,12 +193,25 @@ def rank_candidate_groups(
 def rank_with_rule_baseline(
     features: Iterable[FeatureRow],
     *,
-    weights: RuleWeights = RuleWeights(),
+    weights: RuleWeights = _DEFAULT_RULE_WEIGHTS,
     top_k: int | None = 5,
 ) -> dict[QueryKey, list[ScoredCandidate]]:
     """Score feature rows with the rule baseline and return grouped rankings."""
 
-    scored = [
+    return rank_candidate_groups(
+        score_with_rule_baseline(features, weights=weights),
+        top_k=top_k,
+    )
+
+
+def score_with_rule_baseline(
+    features: Iterable[FeatureRow],
+    *,
+    weights: RuleWeights = _DEFAULT_RULE_WEIGHTS,
+) -> list[ScoredCandidate]:
+    """Return one deterministic rule score for every feature row."""
+
+    return [
         ScoredCandidate(
             arxiv_id=row.arxiv_id,
             citation_key=row.citation_key,
@@ -201,7 +221,6 @@ def rank_with_rule_baseline(
         )
         for row in features
     ]
-    return rank_candidate_groups(scored, top_k=top_k)
 
 
 class TfidfTitleRanker:
@@ -214,7 +233,7 @@ class TfidfTitleRanker:
         self,
         training_bibtex_records: Iterable[BibtexRecord],
         training_reference_records: Iterable[ReferenceRecord],
-    ) -> "TfidfTitleRanker":
+    ) -> TfidfTitleRanker:
         from sklearn.feature_extraction.text import TfidfVectorizer
 
         texts = [
@@ -237,7 +256,9 @@ class TfidfTitleRanker:
         try:
             vectorizer.fit(texts)
         except ValueError as error:
-            raise ValueError("training titles must contain at least one token") from error
+            raise ValueError(
+                "training titles must contain at least one token"
+            ) from error
         self._vectorizer = vectorizer
         return self
 
@@ -252,16 +273,22 @@ class TfidfTitleRanker:
 
         _validate_top_k(top_k)
         if self._vectorizer is None:
-            raise RuntimeError("fit the TF-IDF ranker on training titles before ranking")
+            raise RuntimeError(
+                "fit the TF-IDF ranker on training titles before ranking"
+            )
 
         unique: dict[str, ReferenceRecord] = {}
         for candidate in candidates:
             if candidate.arxiv_id != bibtex_record.arxiv_id:
-                raise ValueError("TF-IDF candidates must belong to the BibTeX publication")
+                raise ValueError(
+                    "TF-IDF candidates must belong to the BibTeX publication"
+                )
             previous = unique.get(candidate.ref_arxiv_id)
-            if previous is None or (candidate.ref_title or "").casefold() < (
-                previous.ref_title or ""
-            ).casefold():
+            if (
+                previous is None
+                or (candidate.ref_title or "").casefold()
+                < (previous.ref_title or "").casefold()
+            ):
                 unique[candidate.ref_arxiv_id] = candidate
 
         ordered = [unique[key] for key in sorted(unique)]

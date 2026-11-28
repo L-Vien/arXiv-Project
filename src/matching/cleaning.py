@@ -21,6 +21,8 @@ import unicodedata
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
+CLEANING_POLICY_VERSION = "2.0"
+
 # ---------------------------------------------------------------------------
 # LaTeX -> plain text
 # ---------------------------------------------------------------------------
@@ -132,21 +134,64 @@ STOPWORDS = frozenset({
 _WORD_RE = re.compile(r"[^\W_]+")
 
 
-def _words(text: str | None) -> list[str]:
-    return _WORD_RE.findall(fold_ascii(latex_to_text(text)).lower())
-
-
 def normalize_title(text: str | None) -> str:
-    """Lowercase ASCII words separated by single spaces ('' for empty input)."""
-    return " ".join(_words(text))
+    """Canonical Unicode title text used by all M3 matching steps."""
+    return normalize_match_text(text)
 
 
 def title_tokens(text: str | None, drop_stopwords: bool = True) -> tuple[str, ...]:
     """Content words of a title. Single letters (not digits) and, optionally, stop-words are dropped."""
-    tokens = [w for w in _words(text) if len(w) > 1 or w.isdigit()]
+    tokens = [
+        word
+        for word in normalize_match_text(text).split()
+        if word in _MATCH_OPERATORS or word == "-" or len(word) > 1 or word.isdigit()
+    ]
     if drop_stopwords:
         tokens = [w for w in tokens if w not in STOPWORDS]
     return tuple(tokens)
+
+
+_MATCH_OPERATORS = frozenset("+*/=<>^%#&|")
+
+
+def normalize_match_text(value: str | None) -> str:
+    """Normalize a title or venue into Unicode tokens for matching.
+
+    LaTeX is rendered first, then Unicode is compatibility-normalized and
+    case-folded. Letters and digits are preserved across scripts. Math
+    operators remain separate tokens; other punctuation is treated as a
+    separator. Raw source text is never modified.
+    """
+    raw = "" if value is None else str(value)
+    raw = _MATH_SPAN_RE.sub(lambda match: match.group(0).replace("-", "−"), raw)
+    text = unicodedata.normalize("NFKC", latex_to_text(raw)).casefold()
+    text = text.replace("−", " \ue000 ")
+    tokens: list[str] = []
+    current: list[str] = []
+    for char in text:
+        if char == "\ue000":
+            if current:
+                tokens.append("".join(current))
+                current.clear()
+            tokens.append("-")
+            continue
+        category = unicodedata.category(char)
+        if category == "Pd":
+            if current:
+                tokens.append("".join(current))
+                current.clear()
+            continue
+        if category[0] in "LN" or (category[0] == "M" and current):
+            current.append(char)
+        else:
+            if current:
+                tokens.append("".join(current))
+                current.clear()
+            if char in _MATCH_OPERATORS:
+                tokens.append(char)
+    if current:
+        tokens.append("".join(current))
+    return " ".join(tokens)
 
 
 # ---------------------------------------------------------------------------
@@ -337,16 +382,22 @@ def _is_fully_braced(raw: str) -> bool:
     return True
 
 
-def parse_author_name(raw: str | None) -> Author | None:
+def parse_author_name(
+    raw: str | None, *, fold_diacritics: bool = False
+) -> Author | None:
     """One name ('Last, First', 'First Last', 'M. S. Rudner', 'van der Waals, J.') -> Author, or None."""
     corporate = bool(raw) and _is_fully_braced(str(raw))
-    text = fold_ascii(latex_to_text(raw))
+    text = latex_to_text(raw)
+    if fold_diacritics:
+        text = fold_ascii(text)
+    else:
+        text = unicodedata.normalize("NFKC", text)
     text = " ".join(text.split()).strip(" ,;")
     if not text or text.lower().strip(". ") in _ET_AL:
         return None
     text = re.sub(r"\s+et\.?\s*al\.?$", "", text, flags=re.I)
     if corporate or any(w in _CORPORATE_WORDS for w in text.lower().split()):
-        return Author(family=" ".join(_WORD_RE.findall(text.lower().replace("'", ""))))
+        return Author(family=" ".join(_WORD_RE.findall(text.casefold().replace("'", ""))))
     parts = [p.strip() for p in text.split(",") if p.strip()]
     if len(parts) >= 2:
         family, given = parts[0], parts[-1]
@@ -361,14 +412,16 @@ def parse_author_name(raw: str | None) -> Author | None:
             while j >= 1 and tokens[j].lower() in _PARTICLES:
                 j -= 1
             family, given = " ".join(tokens[j + 1:]), " ".join(tokens[: j + 1])
-    words = _WORD_RE.findall(family.lower().replace("'", ""))
+    words = _WORD_RE.findall(family.casefold().replace("'", ""))
     while len(words) > 1 and words[-1] in _SUFFIXES:
         words.pop()
     family = " ".join(words)
     return Author(family=family, initials=_initials(given)) if family else None
 
 
-def parse_authors(raw: str | Sequence[str] | None) -> tuple[Author, ...]:
+def parse_authors(
+    raw: str | Sequence[str] | None, *, fold_diacritics: bool = False
+) -> tuple[Author, ...]:
     """Author field -> tuple[Author, ...]. Accepts one string or a list of strings; 'others'/'et al.' dropped.
 
     Free text such as 'A. Smith, B. Jones and C. Lee' and BibTeX style 'Smith, A. and Jones, B.' both work;
@@ -383,7 +436,18 @@ def parse_authors(raw: str | Sequence[str] | None) -> tuple[Author, ...]:
         for part in _split_on_and(item):
             for sub in part.split(";"):
                 names.extend(_split_commas(sub.strip()) if sub.strip() else [])
-    return tuple(a for a in map(parse_author_name, names) if a is not None)
+    parsed = (
+        parse_author_name(name, fold_diacritics=fold_diacritics) for name in names
+    )
+    return tuple(author for author in parsed if author is not None)
+
+
+def normalize_match_author(value: str | None) -> str:
+    """Return a name-order-independent key while retaining Unicode diacritics."""
+    author = parse_author_name(value, fold_diacritics=False)
+    if author is None:
+        return normalize_match_text(value)
+    return f"{author.family}|{author.initials}"
 
 
 # ---------------------------------------------------------------------------

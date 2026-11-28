@@ -20,7 +20,9 @@ M3: reference matching and predictions
 Final Hugging Face dataset (Parquet)
 ```
 
-The repository currently contains the Milestone 1 crawling implementation. Milestones 2 and 3 will be added to this same repository as the project progresses.
+This repository contains the cumulative source code for all three milestones.
+M3 setup, labeling, feature, modeling, evaluation, and packaging instructions are
+in [`src/matching/README.md`](src/matching/README.md).
 
 ## Repository structure
 
@@ -38,7 +40,7 @@ arXiv-Project/
 │   │   ├── stats.py
 │   │   ├── config.py
 │   │   └── logger.py
-│   └── parsing/             # Milestone 2 implementation
+│   ├── parsing/             # Milestone 2 implementation
 │       ├── contracts.py
 │       ├── compilation_path.py
 │       ├── hierarchy.py
@@ -52,10 +54,19 @@ arXiv-Project/
 │       ├── export.py
 │       ├── progress.py
 │       ├── pipeline.py
-│       └── cli.py
+│       ├── cli.py
+│   └── matching/            # Milestone 3 implementation
+│       ├── pipeline.py
+│       ├── auto_label.py
+│       ├── official_split.py
+│       ├── official_model.py
+│       ├── official_predictions.py
+│       ├── official_dataset.py
+│       └── official_group_dataset.py
 ├── tests/                   # Unit and integration tests
 │   ├── crawling/            # M1 tests
-│   └── parsing/             # M2 tests
+│   ├── parsing/             # M2 tests
+│   └── matching/            # M3 tests
 ├── report/                  # Report sources and milestone material
 ├── docs/                    # Technical and milestone documentation
 ├── requirements.txt
@@ -73,7 +84,7 @@ Working data, downloaded archives, generated outputs, logs, notebook checkpoints
 ### Prerequisites
 
 - Git
-- Python 3.10 or newer (including `pip`)
+- Python 3.12 (including `pip`), matching the pinned project environment
 - An internet connection for arXiv. A Semantic Scholar API key is needed only
   when collecting reference metadata.
 
@@ -295,13 +306,35 @@ When arXiv responds with HTTP 429, the shared limiter pauses subsequent source
 requests and the retry policy handles the backoff. A positive
 `--request-interval` can be used for a more conservative run.
 
+## Milestone 3 — Reference matching
+
+M3 uses the frozen M1 corpus and official M2 tables under `../data/` by
+default. The complete manual-labeling and pipeline guide is in
+[`src/matching/README.md`](src/matching/README.md). The following commands
+rebuild the official features, model reports, predictions, and six-table
+Parquet package:
+
+```bash
+python -m src.matching.pipeline build-features --data-root ../data --partition-manifest ../data/m3/official/partition_manifest.csv --output-dir ../data/m3/official/features --json-output ../data/m3/official/feature_report.json
+python -m src.matching.official_model --model-type rule_based
+python -m src.matching.official_model --model-type logistic_regression
+python -m src.matching.official_model --model-type random_forest
+python -m src.matching.official_predictions --model ../data/m3/official/models-v2/logistic_regression.joblib
+python -m src.matching.official_dataset --output-root ../data/m3/official/source_tables
+python -m src.matching.official_package --overwrite
+python -m src.matching.official_group_dataset --output-root ../data/m3/official/group_dataset-final
+```
+
+The model choice is based on validation only; do not use test metrics to select
+it. See [`docs/m3_model_selection.md`](docs/m3_model_selection.md).
+
 ## Testing
 
 ```bash
 pytest
 ```
 
-Detailed M1 technical notes are available in [`docs/technical_specification.md`](docs/technical_specification.md). The `report/` folder contains report sources and milestone material for this project; the published Jupyter Book may be maintained separately according to the course submission format.
+Detailed M1 technical notes are available in [`docs/technical_specification.md`](docs/technical_specification.md). M3 feature definitions are in [`docs/m3_feature_registry.md`](docs/m3_feature_registry.md). The `report/` folder contains report sources and milestone material for this project; the published Jupyter Book may be maintained separately according to the course submission format.
 
 ## References
 

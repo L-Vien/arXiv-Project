@@ -12,7 +12,6 @@ import pandas as pd
 
 from .labeling import LABEL_COLUMNS
 
-
 KEY_COLUMNS = ["arxiv_id", "citation_key"]
 EDITABLE_COLUMNS = [
     "groundtruth_arxiv_id",
@@ -135,6 +134,36 @@ def candidate_count(row: pd.Series) -> int:
         except ValueError:
             pass
     return len(parse_candidates(row.get("candidates_json", "[]")))
+
+
+def mark_reviewed(labels: pd.DataFrame, row_index: object, reviewer_id: str) -> None:
+    """Record the reviewer for one completed annotation row."""
+
+    reviewer = str(reviewer_id).strip()
+    if not reviewer:
+        raise ValueError("Reviewer ID is required.")
+    status = str(labels.at[row_index, "status"]).strip().lower()
+    if status not in {"match", "no_match"}:
+        raise ValueError("Only labels with status match or no_match can be reviewed.")
+    annotator = str(labels.at[row_index, "annotator"]).strip()
+    if reviewer == annotator:
+        raise ValueError("Reviewer must differ from annotator.")
+    labels.at[row_index, "reviewer"] = reviewer
+
+
+def set_manual_label(
+    labels: pd.DataFrame,
+    row_index: object,
+    status: str,
+    groundtruth_arxiv_id: str = "",
+) -> None:
+    """Update one manual label and invalidate any earlier review."""
+
+    labels.at[row_index, "status"] = status
+    labels.at[row_index, "groundtruth_arxiv_id"] = groundtruth_arxiv_id
+    labels.at[row_index, "label_source"] = "manual"
+    if "reviewer" in labels.columns:
+        labels.at[row_index, "reviewer"] = ""
 
 
 def prefill_no_candidate_labels(labels: pd.DataFrame) -> tuple[pd.DataFrame, int]:

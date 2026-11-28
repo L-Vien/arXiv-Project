@@ -4,16 +4,24 @@ import math
 import random
 import unittest
 
+from rapidfuzz.fuzz import token_set_ratio
+
 from src.matching.candidates import generate_candidate_pairs
-from src.matching.contracts import BibtexRecord, CandidatePair, FeatureRow, Partition, ReferenceRecord
+from src.matching.contracts import (
+    BibtexRecord,
+    CandidatePair,
+    FeatureRow,
+    Partition,
+    ReferenceRecord,
+)
 from src.matching.features import (
     FEATURE_NAMES,
     FEATURE_SCHEMA_VERSION,
     FeatureBuilder,
     _levenshtein_distance,
+    _token_set_ratio,
     default_clean_text,
 )
-
 
 TRAIN = "2607.28694"
 VALID = "2608.04006"
@@ -113,7 +121,7 @@ class FeatureTests(unittest.TestCase):
         self.assertEqual(rows[1].values["title_exact"], 1)
 
     def test_registry_has_exactly_26_unique_feature_names(self) -> None:
-        self.assertEqual(FEATURE_SCHEMA_VERSION, "1.0")
+        self.assertEqual(FEATURE_SCHEMA_VERSION, "2.0")
         self.assertEqual(len(FEATURE_NAMES), 26)
         self.assertEqual(len(set(FEATURE_NAMES)), 26)
 
@@ -134,6 +142,15 @@ class FeatureTests(unittest.TestCase):
         self.assertAlmostEqual(features["title_word_tfidf_cosine"], 1.0, places=6)
         self.assertAlmostEqual(features["title_char_tfidf_cosine"], 1.0, places=6)
 
+    def test_canonical_author_features_ignore_name_order_and_preserve_accents(self) -> None:
+        row = one_row(
+            trained_builder(),
+            bib(TRAIN, "a", title="Schödinger Equation", authors=("Ashish Vaswani", "Päprer, P.")),
+            ref(TRAIN, TARGET, ref_title="Schödinger Equation", ref_authors=("Vaswani, A.", "Päprer, Paul")),
+        )
+        self.assertEqual(row.values["author_overlap_count"], 2)
+        self.assertEqual(row.values["author_jaccard"], 1.0)
+
     def test_title_length_and_containment_are_not_the_same_metric(self) -> None:
         row = one_row(
             trained_builder(),
@@ -143,6 +160,22 @@ class FeatureTests(unittest.TestCase):
         self.assertEqual(row.values["title_token_containment"], 1.0)
         self.assertLess(row.values["title_length_ratio"], 1.0)
         self.assertLess(row.values["title_jaccard"], 1.0)
+
+    def test_token_set_ratio_uses_rapidfuzz_and_normalizes_to_unit_range(self) -> None:
+        examples = [
+            ("graph neural networks for molecules", "graph neural networks"),
+            ("deep learning for image classification", "image classification using deep learning"),
+            ("completely unrelated title", "another subject"),
+        ]
+        for left, right in examples:
+            with self.subTest(left=left, right=right):
+                expected = token_set_ratio(left, right) / 100.0
+                self.assertAlmostEqual(_token_set_ratio(left, right), expected)
+                self.assertGreaterEqual(_token_set_ratio(left, right), 0.0)
+                self.assertLessEqual(_token_set_ratio(left, right), 1.0)
+
+        self.assertEqual(_token_set_ratio("", "nonempty"), 0.0)
+        self.assertEqual(_token_set_ratio("nonempty", ""), 0.0)
 
     def test_author_bib_coverage_is_asymmetric(self) -> None:
         row = one_row(

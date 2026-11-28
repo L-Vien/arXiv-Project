@@ -1,4 +1,3 @@
-import json
 from pathlib import Path
 
 import pyarrow as pa
@@ -35,6 +34,37 @@ def test_valid_dataset_passes(tmp_path: Path):
     assert report["row_counts"]["papers"]["rows"] == 1
 
 
+def test_web_url_with_home_path_is_not_a_local_file(tmp_path: Path):
+    dataset = tmp_path / "dataset"
+    _valid_dataset(dataset)
+    path = dataset / "bibtex/part-00000.parquet"
+    row = pq.read_table(path).to_pylist()[0]
+    row["url"] = "https://example.org/home/company/newsroom/article"
+    pq.write_table(pa.Table.from_pylist([row], schema=SCHEMAS["bibtex"]), path)
+    assert validate_dataset(dataset)["passed"] is True
+
+
+def test_scientific_title_with_secret_word_is_not_a_token(tmp_path: Path):
+    dataset = tmp_path / "dataset"
+    _valid_dataset(dataset)
+    path = dataset / "bibtex/part-00000.parquet"
+    row = pq.read_table(path).to_pylist()[0]
+    row["title"] = "Secret: Automated Fingerprinting"
+    pq.write_table(pa.Table.from_pylist([row], schema=SCHEMAS["bibtex"]), path)
+    assert validate_dataset(dataset)["passed"] is True
+
+
+def test_local_home_path_is_reported(tmp_path: Path):
+    dataset = tmp_path / "dataset"
+    _valid_dataset(dataset)
+    path = dataset / "elements/part-00000.parquet"
+    row = pq.read_table(path).to_pylist()[0]
+    row["content"] = "/home/person/private/file.txt"
+    pq.write_table(pa.Table.from_pylist([row], schema=SCHEMAS["elements"]), path)
+    report = validate_dataset(dataset)
+    assert any(error["code"] == "LOCAL_PATH_FOUND" for error in report["errors"])
+
+
 def test_duplicate_candidate_is_reported(tmp_path: Path):
     dataset = tmp_path / "dataset"
     _valid_dataset(dataset)
@@ -54,3 +84,26 @@ def test_missing_prediction_is_reported(tmp_path: Path):
     (dataset / "predictions" / "part-00000.parquet").unlink()
     report = validate_dataset(dataset)
     assert report["passed"] is False
+
+
+def test_bibtex_outside_matching_pool_needs_no_prediction(tmp_path: Path):
+    dataset = tmp_path / "dataset"
+    _valid_dataset(dataset)
+    path = dataset / "bibtex/part-00000.parquet"
+    original = pq.read_table(path).to_pylist()[0]
+    extra = {**original, "citation_key": "unlabeled"}
+    pq.write_table(
+        pa.Table.from_pylist([original, extra], schema=SCHEMAS["bibtex"]), path
+    )
+    assert validate_dataset(dataset)["passed"] is True
+
+
+def test_prediction_without_bibtex_is_reported(tmp_path: Path):
+    dataset = tmp_path / "dataset"
+    _valid_dataset(dataset)
+    path = dataset / "predictions/part-00000.parquet"
+    row = pq.read_table(path).to_pylist()[0]
+    row["citation_key"] = "absent"
+    pq.write_table(pa.Table.from_pylist([row], schema=SCHEMAS["predictions"]), path)
+    report = validate_dataset(dataset)
+    assert any(error["code"] == "PREDICTION_WITHOUT_BIBTEX" for error in report["errors"])

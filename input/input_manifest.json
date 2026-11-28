@@ -11,7 +11,7 @@
   "versions": {
     "m1_data_version": "1.0",
     "m2_data_version": "available_pending_commit_and_checksum",
-    "matching_schema_version": "1.0"
+    "matching_schema_version": "2.0"
   },
   "inputs": {
     "m1_corpus_root": {

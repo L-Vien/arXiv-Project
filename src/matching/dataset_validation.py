@@ -4,16 +4,23 @@ from __future__ import annotations
 import argparse
 import json
 import re
-from datetime import datetime, timezone
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from itertools import pairwise
 from pathlib import Path
-from typing import Iterable, TypedDict
+from typing import TypedDict
 
 import pyarrow as pa
-import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from .contracts import SCHEMA_VERSION, normalize_arxiv_id
-from .member_dataset import KEYS, SCHEMAS, TABLES, ids_in_manifest_range, load_member_ids
+from .member_dataset import (
+    KEYS,
+    SCHEMAS,
+    TABLES,
+    ids_in_manifest_range,
+    load_member_ids,
+)
 
 
 class ValidationReport(TypedDict):
@@ -31,7 +38,8 @@ SENSITIVE_PATTERNS = (
     re.compile(r"hf_[A-Za-z0-9]{20,}"),
     re.compile(r"(?i)\b(api[_-]?key|access[_-]?token|password|secret)\s*[:=]\s*[^\s,;]+"),
 )
-LOCAL_PATH_PATTERN = re.compile(r"(?i)(?:[A-Z]:\\Users\\|/Users/[^/]+/|/home/[^/]+/|/mnt/data/)")
+LOCAL_PATH_PATTERN = re.compile(r"(?i)(?:[A-Z]:\\Users\\|/Users/[\w.-]+/|/home/[\w.-]+/|/mnt/data/)")
+URL_PATTERN = re.compile(r"https?://\S+", re.IGNORECASE)
 SENTINELS = {"NO_MATCH", "NONE", "NULL_REFERENCE"}
 
 
@@ -47,23 +55,23 @@ def _error(errors: list[dict[str, object]], code: str, table: str, description: 
 
 def _iter_table_batches(path: Path, batch_size: int) -> Iterable[pa.RecordBatch]:
     parquet = pq.ParquetFile(path)
-    for batch in parquet.iter_batches(batch_size=batch_size):
-        yield batch
+    yield from parquet.iter_batches(batch_size=batch_size)
 
 
 def _contains_sensitive(table: pa.Table | pa.RecordBatch) -> tuple[bool, bool]:
     local = False
     token = False
-    for column in table.columns:
+    for name, column in zip(table.schema.names, table.columns):
         for value in column.to_pylist():
             if isinstance(value, list):
                 value = "\n".join(str(item) for item in value)
             elif value is None:
                 continue
             text = str(value)
-            if LOCAL_PATH_PATTERN.search(text):
+            if LOCAL_PATH_PATTERN.search(URL_PATTERN.sub("", text)):
                 local = True
-            if any(pattern.search(text) for pattern in SENSITIVE_PATTERNS):
+            patterns = SENSITIVE_PATTERNS[:1] if name in {"title", "ref_title"} else SENSITIVE_PATTERNS
+            if any(pattern.search(text) for pattern in patterns):
                 token = True
     return local, token
 
@@ -76,6 +84,11 @@ def validate_dataset(dataset_dir: Path, member_id: str | None = None,
     checks: dict[str, dict[str, object]] = {}
     row_counts: dict[str, dict[str, int]] = {}
     frames: dict[str, list[dict[str, object]]] = {table: [] for table in TABLES}
+    paper_ids_all: set[str] = set()
+    reference_pairs: set[tuple[str, str]] = set()
+    bibtex_keys_all: set[tuple[str, str]] = set()
+    prediction_keys_all: set[tuple[str, str]] = set()
+    references_by_publication: dict[str, set[str]] = {}
 
     if not dataset_dir.is_dir():
         _error(errors, "DATASET_DIR_MISSING", "*", "Dataset directory does not exist")
@@ -121,6 +134,26 @@ def validate_dataset(dataset_dir: Path, member_id: str | None = None,
                         _error(errors, "SCHEMA_MISMATCH", table, f"Schema does not match contract: {shard.name}")
                     for batch in _iter_table_batches(shard, sample_rows):
                         count += batch.num_rows
+                        if table == "papers":
+                            paper_ids_all.update(batch.column("arxiv_id").to_pylist())
+                        elif table == "references":
+                            pairs = zip(
+                                batch.column("arxiv_id").to_pylist(),
+                                batch.column("ref_arxiv_id").to_pylist(),
+                            )
+                            for paper, ref in pairs:
+                                reference_pairs.add((paper, ref))
+                                references_by_publication.setdefault(paper, set()).add(ref)
+                        elif table == "bibtex":
+                            bibtex_keys_all.update(zip(
+                                batch.column("arxiv_id").to_pylist(),
+                                batch.column("citation_key").to_pylist(),
+                            ))
+                        elif table == "predictions":
+                            prediction_keys_all.update(zip(
+                                batch.column("arxiv_id").to_pylist(),
+                                batch.column("citation_key").to_pylist(),
+                            ))
                         local, token = _contains_sensitive(batch)
                         if local:
                             _error(errors, "LOCAL_PATH_FOUND", table, f"Local path found in {shard.name}")
@@ -128,18 +161,19 @@ def validate_dataset(dataset_dir: Path, member_id: str | None = None,
                             _error(errors, "TOKEN_FOUND", table, f"Token or secret found in {shard.name}")
                         if table in {"elements", "hierarchy"}:
                             pass
-                        if len(frames[table]) < sample_rows:
+                        if table == "predictions":
                             frames[table].extend(batch.to_pylist())
+                        elif len(frames[table]) < sample_rows:
+                            needed = sample_rows - len(frames[table])
+                            frames[table].extend(batch.slice(0, needed).to_pylist())
                         if "arxiv_id" in batch.schema.names:
                             for value in batch.column(batch.schema.get_field_index("arxiv_id")).to_pylist():
                                 normalized = normalize_arxiv_id(value)
                                 if normalized is None:
                                     continue
-                                if allowed_ids is not None and normalized not in allowed_ids:
+                                if allowed_ids is not None and normalized not in allowed_ids or member_row is not None and allowed_ids is None and not ids_in_manifest_range(normalized, member_row):
                                     _error(errors, "PUBLICATION_OUT_OF_RANGE", table, f"arXiv ID outside range: {normalized}")
-                                elif member_row is not None and allowed_ids is None and not ids_in_manifest_range(normalized, member_row):
-                                    _error(errors, "PUBLICATION_OUT_OF_RANGE", table, f"arXiv ID outside range: {normalized}")
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - record corrupt shards in the report
                     _error(errors, "PARQUET_READ_ERROR", table, f"Cannot read {shard.name}: {exc}")
 
             key_fields = KEYS[table]
@@ -150,6 +184,14 @@ def validate_dataset(dataset_dir: Path, member_id: str | None = None,
                     if key in seen:
                         duplicate_count += 1
                     seen.add(key)
+            full_keys = {
+                "papers": paper_ids_all,
+                "references": reference_pairs,
+                "bibtex": bibtex_keys_all,
+                "predictions": prediction_keys_all,
+            }.get(table)
+            if full_keys is not None:
+                duplicate_count = count - len(full_keys)
             if duplicate_count:
                 _error(errors, "DUPLICATE_KEY", table, f"{duplicate_count} duplicate key(s)", duplicate_count)
             row_counts[table] = {"rows": count, "shards": len(shards)}
@@ -162,7 +204,7 @@ def validate_dataset(dataset_dir: Path, member_id: str | None = None,
         else:
             range_paper_count = 0
 
-        paper_ids = {row.get("arxiv_id") for row in frames["papers"] if row.get("arxiv_id")}
+        paper_ids = paper_ids_all
         for table in ("bibtex", "references", "elements", "hierarchy", "predictions"):
             if table not in row_counts:
                 continue
@@ -173,18 +215,10 @@ def validate_dataset(dataset_dir: Path, member_id: str | None = None,
             if outsider:
                 _error(errors, "ARXIV_ID_NOT_IN_PAPERS", table, f"{outsider} row(s) reference an absent paper")
 
-        bibtex_keys = {(row.get("arxiv_id"), row.get("citation_key")) for row in frames["bibtex"]}
-        prediction_keys = {(row.get("arxiv_id"), row.get("citation_key")) for row in frames["predictions"]}
-        missing_predictions = bibtex_keys - prediction_keys
-        if missing_predictions:
-            _error(errors, "MISSING_PREDICTION", "predictions", f"{len(missing_predictions)} BibTeX entry/entries lack a prediction")
+        missing_bibtex = prediction_keys_all - bibtex_keys_all
+        if missing_bibtex:
+            _error(errors, "PREDICTION_WITHOUT_BIBTEX", "predictions", f"{len(missing_bibtex)} prediction(s) lack a BibTeX entry")
 
-        references_by_publication: dict[str, set[str]] = {}
-        for row in frames["references"]:
-            arxiv_id = row.get("arxiv_id")
-            ref_id = row.get("ref_arxiv_id")
-            if isinstance(arxiv_id, str) and isinstance(ref_id, str):
-                references_by_publication.setdefault(arxiv_id, set()).add(ref_id)
         for row in frames["predictions"]:
             candidates = [row.get(f"cand_{index}") for index in range(1, 6)]
             partition = row.get("partition")
@@ -195,7 +229,7 @@ def validate_dataset(dataset_dir: Path, member_id: str | None = None,
                 _error(errors, "FAKE_CANDIDATE", "predictions", "Sentinel candidate value found")
             if len(set(populated)) != len(populated):
                 _error(errors, "DUPLICATE_CANDIDATE", "predictions", "Candidate duplicated in one prediction")
-            if any(candidate is None and later is not None for candidate, later in zip(candidates, candidates[1:])):
+            if any(candidate is None and later is not None for candidate, later in pairwise(candidates)):
                 _error(errors, "CANDIDATE_GAP", "predictions", "Candidates are not a contiguous prefix")
             arxiv_id = str(row.get("arxiv_id"))
             wrong = [candidate for candidate in populated if candidate not in references_by_publication.get(arxiv_id, set())]
@@ -212,7 +246,7 @@ def validate_dataset(dataset_dir: Path, member_id: str | None = None,
                 _error(errors, "DATASET_CARD_CONFIG_MISSING", "README.md", f"Card missing '{table}' config")
             if f"{table}/*.parquet" not in card_text:
                 _error(errors, "DATASET_CARD_DATA_FILES_MISSING", "README.md", f"Card missing data_files for '{table}'")
-        local, token = LOCAL_PATH_PATTERN.search(card_text) is not None, any(pattern.search(card_text) for pattern in SENSITIVE_PATTERNS)
+        local, token = LOCAL_PATH_PATTERN.search(URL_PATTERN.sub("", card_text)) is not None, any(pattern.search(card_text) for pattern in SENSITIVE_PATTERNS)
         if local:
             _error(errors, "LOCAL_PATH_FOUND", "README.md", "Card contains a local path")
         if token:
@@ -237,7 +271,7 @@ def validate_dataset(dataset_dir: Path, member_id: str | None = None,
     report: ValidationReport = {
         "member_id": member_id,
         "schema_version": SCHEMA_VERSION,
-        "validated_at": datetime.now(timezone.utc).isoformat(),
+        "validated_at": datetime.now(UTC).isoformat(),
         "passed": passed,
         "errors": errors,
         "warnings": warnings,

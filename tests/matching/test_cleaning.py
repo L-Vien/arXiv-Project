@@ -4,7 +4,7 @@ import unittest
 from src.matching.cleaning import (
     Author, arxiv_id_to_key, clean_record, extract_arxiv_id, fix_mojibake, extract_doi, extract_year, find_arxiv_id,
     latex_to_text, normalize_arxiv_id, normalize_doi, normalize_title, parse_author_name, parse_authors,
-    title_tokens,
+    normalize_match_author, normalize_match_text, title_tokens,
 )
 
 
@@ -49,17 +49,28 @@ class TestTitles(unittest.TestCase):
         self.assertEqual(normalize_title(raw),
                          "cyclic scheduling assignment and routing part i a statement of the frisco railroad")
 
-    def test_accents_are_folded(self):
-        self.assertEqual(normalize_title(r"Sch{\"o}dinger and Fran{\c{c}}ois"), "schodinger and francois")
+    def test_accents_are_preserved(self):
+        self.assertEqual(normalize_title(r"Sch{\"o}dinger and Fran{\c{c}}ois"), "schödinger and françois")
 
     def test_tokens_drop_stopwords_and_single_letters(self):
         self.assertEqual(title_tokens("The rolling stock circulation planning problem: a tutorial with case study"),
                          ("rolling", "stock", "circulation", "planning", "problem", "tutorial", "case", "study"))
         self.assertEqual(title_tokens("A study of x and 2", drop_stopwords=False), ("study", "of", "and", "2"))
+        self.assertEqual(title_tokens("C++ and C#", drop_stopwords=False), ("+", "+", "and", "#"))
 
     def test_empty(self):
         self.assertEqual(normalize_title(None), "")
         self.assertEqual(title_tokens(""), ())
+
+    def test_matching_text_preserves_unicode_and_math_operators(self):
+        self.assertEqual(
+            normalize_match_text(r"Sch{\"o}dinger: A+B = C/2"),
+            "schödinger a + b = c / 2",
+        )
+        self.assertEqual(normalize_match_text("x − y"), "x - y")
+        self.assertEqual(normalize_match_text("$x_1-y$"), "x1 - y")
+        self.assertEqual(normalize_match_text("C++ and C#"), "c + + and c #")
+        self.assertEqual(normalize_match_text("A—B"), "a b")
 
 
 class TestArxivIds(unittest.TestCase):
@@ -130,7 +141,7 @@ class TestDoiAndYear(unittest.TestCase):
 class TestAuthors(unittest.TestCase):
     def test_bibtex_last_first_with_accents_and_others(self):
         raw = r"P{\"a}prer, Paul and Joshi, Kanchan and Neufeld, Janis S and others"
-        self.assertEqual(fam(parse_authors(raw)), [("paprer", "P"), ("joshi", "K"), ("neufeld", "JS")])
+        self.assertEqual(fam(parse_authors(raw)), [("päprer", "P"), ("joshi", "K"), ("neufeld", "JS")])
 
     def test_initial_styles(self):
         self.assertEqual(fam(parse_authors("Piu, Francesco and Speranza, M Grazia")), [("piu", "F"), ("speranza", "MG")])
@@ -172,6 +183,12 @@ class TestAuthors(unittest.TestCase):
     def test_key_is_last_family_word(self):
         self.assertEqual(Author("garcia marquez", "G").key, "marquez")
         self.assertEqual(Author("smith").key, "smith")
+
+    def test_matching_author_is_order_independent_and_preserves_diacritics(self):
+        self.assertEqual(normalize_match_author("Ashish Vaswani"), "vaswani|A")
+        self.assertEqual(normalize_match_author("Vaswani, A."), "vaswani|A")
+        self.assertEqual(normalize_match_author("Päprer, P."), "päprer|P")
+        self.assertNotEqual(normalize_match_author("Paprer, P."), "päprer|P")
 
 
 class TestCleanRecord(unittest.TestCase):
@@ -225,15 +242,15 @@ class TestRealBibtexJsonl(unittest.TestCase):
         for broken, clean in [("FertÃ©, A.", "Ferté, A."), ("Mena-FernÃ¡ndez, J.", "Mena-Fernández, J."),
                               ("Paz-ChinchÃ³n, F.", "Paz-Chinchón, F."), ("SÃ¡nchez, C.", "Sánchez, C.")]:
             self.assertEqual(parse_authors(broken), parse_authors(clean), broken)
-        self.assertEqual(fam(parse_authors("FertÃ©, A.")), [("ferte", "A")])
+        self.assertEqual(fam(parse_authors("FertÃ©, A.")), [("ferté", "A")])
 
     def test_mangled_dotless_i(self):
-        self.assertEqual(fam(parse_authors(r"Garc\'\ia-Bellido, J.")), [("garcia bellido", "J")])
-        self.assertEqual(fam(parse_authors(r"Garc\'{\i}a-Bellido, J.")), [("garcia bellido", "J")])
+        self.assertEqual(fam(parse_authors(r"Garc\'\ia-Bellido, J.")), [("garcía bellido", "J")])
+        self.assertEqual(fam(parse_authors(r"Garc\'{\i}a-Bellido, J.")), [("garcía bellido", "J")])
 
     def test_tilde_separated_initials_with_multiword_family(self):
         self.assertEqual(fam(parse_authors(r"da Costa, L.~N.")), [("da costa", "LN")])
-        self.assertEqual(fam(parse_authors(r"Plazas Malag\'on, A.~A.")), [("plazas malagon", "AA")])
+        self.assertEqual(fam(parse_authors(r"Plazas Malag\'on, A.~A.")), [("plazas malagón", "AA")])
         self.assertEqual(fam(parse_authors(r"Carnero Rosell, A.~A. and Abbott, T.~M.~C.")),
                          [("carnero rosell", "AA"), ("abbott", "TMC")])
         self.assertEqual(fam(parse_authors(r"Leget, P. -F.")), [("leget", "PF")])

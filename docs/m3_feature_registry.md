@@ -1,10 +1,10 @@
-# M3 Feature Registry v1.0 — Bảo Nhi
+# M3 Feature Registry v2.0
 
-**Status:** Initial schema for Stage 1; pending team agreement.  
+**Status:** Cleaning policy and feature schema v2.0 used for the official run.
 **Implementation:** src/matching/features.py  
-**Owner:** Bảo Nhi → handoff to Bá Đạt.
+**Cleaning policy:** `CLEANING_POLICY_VERSION = 2.0` in `src/matching/cleaning.py`.
 
-Each **FeatureRow** describes one candidate pair **(arxiv_id, citation_key, ref_arxiv_id)** from the same citing publication. It contains partition, feature_schema_version = 1.0, and a values map of **26 numeric features** in the order below. It does **not** contain ground truth or predictions.
+Each **FeatureRow** describes one candidate pair **(arxiv_id, citation_key, ref_arxiv_id)** from the same citing publication. It contains partition, feature_schema_version = 2.0, and a values map of **26 numeric features** in the order below. It does **not** contain ground truth or predictions.
 
 ## 1. Current features
 
@@ -15,7 +15,7 @@ Each **FeatureRow** describes one candidate pair **(arxiv_id, citation_key, ref_
 | title_exact | 1 if both cleaned titles are nonempty and identical. |
 | title_jaccard | Jaccard similarity between sets of title tokens. |
 | title_edit_similarity | 1 − Levenshtein distance / maximum title length. |
-| title_token_set_ratio | Token-set similarity approximated with Python SequenceMatcher; range [0,1]. |
+| title_token_set_ratio | RapidFuzz token-set similarity, normalized to [0,1]. |
 | title_word_tfidf_cosine | Cosine similarity of word TF-IDF title vectors. |
 | title_char_tfidf_cosine | Cosine similarity of character TF-IDF title vectors. |
 | title_length_ratio | Shorter cleaned title length / longer title length. |
@@ -57,17 +57,21 @@ Each **FeatureRow** describes one candidate pair **(arxiv_id, citation_key, ref_
 ## 2. Input, preprocessing, and missing values
 
 - **Inputs:** BibtexRecord, ReferenceRecord, sorted unique CandidatePairs, and a partition manifest.
-- **Cleaning:** current default applies Unicode NFKC, case folding, punctuation-to-space, and whitespace normalization. Each author is cleaned separately. The cleaning callbacks can be replaced with Quốc Học's agreed API.
+- **Title and venue:** shared `normalize_match_text` first converts LaTeX to readable Unicode, applies NFKC and case folding, preserves letters/digits and meaningful operators/symbols (plus, mathematical minus, multiplication, division, comparison, exponent, percent, hash, ampersand, and vertical bar) as tokens, and treats other punctuation as separators. Diacritics and non-Latin scripts are preserved. Raw source values are not changed.
+- **Authors:** shared `normalize_match_author` parses BibTeX and natural name order into `family|initials` keys, handles corporate names and common family particles, and preserves diacritics. Author order remains available to sequence features. Names marked as `et al.`/`others` are omitted.
+- **DOI:** canonicalize through the existing DOI normalizer (lowercase, remove URL/prefix wrappers); missing or invalid DOI is `None`.
+- **Year:** use an explicit publication year only. Missing values are `None`; submission dates are not substituted. The input contract requires an integer year.
 - **Reference metadata:** DOI, publication year, and venue must be supplied separately via reference_metadata when available. They are not fields of the current base ReferenceRecord.
 - **Missing values:** unavailable similarity values default to 0, with dedicated missing flags above. Do **not** treat ref_submission_date as publication year.
-- **Token-set ratio:** currently uses SequenceMatcher; it is **not numerically identical to RapidFuzz** and must be agreed before freezing.
+- **Token-set ratio:** uses `rapidfuzz.fuzz.token_set_ratio`, divided by 100 to
+  keep the feature range in [0,1]. Empty titles produce 0.
 
 ## 3. TF-IDF and output rules
 
 - **Train-only fit:** fit once on the unique cleaned titles of *all training publications across member ranges*. Never fit on valid/test or refit separately per range.
 - **Word TF-IDF:** unigrams + bigrams; **char_wb TF-IDF:** character n-grams 3–5. Both use L2-normalized vectors.
 - **Output:** one FeatureRow per candidate with exactly these 26 columns in the listed order. Labels are joined downstream, not used to compute features.
-- **Validation:** sorted/unique same-publication candidates, 26 numeric values, schema version 1.0, train-only vectorizers, and missing-value rules are covered by tests/matching/test_features.py.
+- **Validation:** sorted/unique same-publication candidates, 26 numeric values, schema version 2.0, train-only vectorizers, and missing-value rules are covered by tests/matching/test_features.py.
 - **No candidates:** keep the original BibTeX entry for downstream no-match prediction, even though it yields no feature row.
 
-**Schema freeze:** formulas, cleaning, metadata enrichment, and column order must be confirmed with the team before official full train/valid/test feature export.
+**Regeneration rule:** changing cleaning changes the feature meaning and requires regenerating automatic labels, features, model files, predictions, and evaluation reports. Reviewed manual labels are retained; re-run the existing manual-label validation before combining them with regenerated automatic labels.

@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
-import re
+from itertools import pairwise
 from types import MappingProxyType
-from typing import Iterable, Mapping
-
 
 CONTRACT_VERSION = "1.0"
 SCHEMA_VERSION = "1.0"
@@ -67,7 +67,11 @@ def normalize_arxiv_id(value: str | None) -> str | None:
 
     modern = _MODERN_ID.fullmatch(normalized)
     if modern:
-        return f"{modern.group('month')}.{int(modern.group('number')):05d}"
+        month = modern.group("month")
+        number = modern.group("number")
+        if 704 <= int(month) < 1501:
+            return f"{month}.{int(number):04d}"
+        return f"{month}.{int(number):05d}"
     if _LEGACY_ID.fullmatch(normalized):
         return normalized
     raise ValueError(f"invalid arXiv ID: {value!r}")
@@ -254,9 +258,7 @@ class FeatureRow:
         normalized_values: dict[str, float | int | bool] = {}
         for name, value in self.values.items():
             normalized_name = _required(name, "feature name")
-            if isinstance(value, bool):
-                normalized_values[normalized_name] = value
-            elif isinstance(value, (int, float)):
+            if isinstance(value, (bool, int, float)):
                 normalized_values[normalized_name] = value
             else:
                 raise TypeError("feature values must be bool, int, or float")
@@ -284,7 +286,7 @@ class PredictionRow:
         populated = tuple(candidate for candidate in candidates if candidate is not None)
         if len(set(populated)) != len(populated):
             raise ValueError("prediction candidates must not contain duplicates")
-        if any(candidate is None and later is not None for candidate, later in zip(candidates, candidates[1:])):
+        if any(candidate is None and later is not None for candidate, later in pairwise(candidates)):
             raise ValueError("prediction candidates must occupy a contiguous top-k prefix")
         for index, candidate in enumerate(candidates, start=1):
             object.__setattr__(self, f"cand_{index}", candidate)

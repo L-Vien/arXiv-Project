@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping, Set as AbstractSet
-from difflib import SequenceMatcher
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Set as AbstractSet
 from functools import lru_cache
 from itertools import chain
 from typing import Any
-import unicodedata
 
+from rapidfuzz.fuzz import token_set_ratio
 from sklearn.feature_extraction.text import TfidfVectorizer
 
 from .contracts import (
@@ -17,9 +17,9 @@ from .contracts import (
     ReferenceRecord,
     normalize_doi,
 )
+from .cleaning import normalize_match_author, normalize_match_text
 
-
-FEATURE_SCHEMA_VERSION = "1.0"
+FEATURE_SCHEMA_VERSION = "2.0"
 FEATURE_NAMES: tuple[str, ...] = (
     # Title (8)
     "title_exact",
@@ -54,13 +54,9 @@ FEATURE_NAMES: tuple[str, ...] = (
 )
 
 
-def default_clean_text(value: str) -> str:
-    """Provisional Unicode-aware cleaning, replace with TV3's agreed API."""
-
-    value = unicodedata.normalize("NFKC", value).casefold()
-    # Preserve letters/numbers from all scripts, treating punctuation as space.
-    value = "".join(char if unicodedata.category(char)[0] in "LN" else " " for char in value)
-    return " ".join(value.split())
+def default_clean_text(value: str | None) -> str:
+    """Compatibility name for the shared, versioned M3 title/venue cleaner."""
+    return normalize_match_text(value)
 
 
 def _set_overlap(a: AbstractSet[str], b: AbstractSet[str]) -> tuple[int, float, float]:
@@ -139,27 +135,11 @@ def _edit_similarity(a: str, b: str) -> float:
 
 
 def _token_set_ratio(a: str, b: str) -> float:
-    """Draft token-set ratio; deterministic stdlib approximation.
+    """Return normalized RapidFuzz token-set similarity for cleaned text."""
 
-    The group registry proposes RapidFuzz token_set_ratio. This version uses
-    SequenceMatcher and is NOT numerically identical to RapidFuzz for every
-    input. Replace with the agreed similarity API before schema freeze.
-    """
-
-    tokens_a, tokens_b = _tokens(a), _tokens(b)
-    if not tokens_a or not tokens_b:
+    if not a or not b:
         return 0.0
-    common = sorted(tokens_a & tokens_b)
-    left = " ".join(common + sorted(tokens_a - tokens_b))
-    right = " ".join(common + sorted(tokens_b - tokens_a))
-    if not common:
-        return SequenceMatcher(None, left, right, autojunk=False).ratio()
-    shared = " ".join(common)
-    return max(
-        SequenceMatcher(None, shared, left, autojunk=False).ratio(),
-        SequenceMatcher(None, shared, right, autojunk=False).ratio(),
-        SequenceMatcher(None, left, right, autojunk=False).ratio(),
-    )
+    return token_set_ratio(a, b) / 100.0
 
 
 def _reference_quality(record: ReferenceRecord) -> tuple[int, int, int, str]:
@@ -196,9 +176,8 @@ class FeatureBuilder:
         self,
         *,
         clean_text: Callable[[str], str] = default_clean_text,
-        clean_author: Callable[[str], str] = default_clean_text,
+        clean_author: Callable[[str], str] = normalize_match_author,
     ) -> None:
-        # Inject Quốc Học's frozen cleaning functions here when available.
         self.clean_text = clean_text
         self.clean_author = clean_author
         self.word_vectorizer = TfidfVectorizer(
