@@ -49,13 +49,14 @@ def mean_reciprocal_rank_at_k(
     groundtruth_arxiv_ids: Iterable[str | None],
     *,
     k: int = 5,
-    include_no_match_as_zero: bool = False,
+    include_no_match_as_zero: bool = True,
 ) -> float:
-    """Compute MRR, excluding no-match entries unless explicitly requested.
+    """Compute MRR, counting no-match entries as zero by default.
 
-    The default reports MRR over entries with a known matching reference.
-    ``include_no_match_as_zero`` is available for the alternative denominator
-    convention while the official no-match treatment is being confirmed.
+    The default follows the M3 evaluation rule: average over every labeled
+    citation, assigning zero when no correct reference exists in the top ``k``.
+    Set ``include_no_match_as_zero=False`` only for a positive-match-only
+    diagnostic.
     """
 
     _validate_k(k)
@@ -74,7 +75,7 @@ def mean_reciprocal_rank_at_k(
         total += reciprocal_rank_at_k(ranked, groundtruth, k=k)  # type: ignore[arg-type]
         evaluated += 1
     if evaluated == 0:
-        raise ValueError("MRR is undefined when there are no evaluated matching entries")
+        raise ValueError("MRR is undefined when there are no evaluated entries")
     return total / evaluated
 
 

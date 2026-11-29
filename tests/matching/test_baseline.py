@@ -6,7 +6,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from src.matching.baseline import load_feature_rows, main
+from src.matching.baseline import load_feature_rows, main, run_baseline
 from src.matching.features import FEATURE_SCHEMA_VERSION
 
 
@@ -212,3 +212,14 @@ def test_rule_based_baseline_cli_does_not_require_model_training(
     assert payload["model_type"] == "rule_based"
     assert payload["training"] is False
     assert model_path.is_file()
+
+
+def test_baseline_refuses_to_evaluate_uncertain_labels(tmp_path: Path) -> None:
+    data_root = _fixture_data_root(tmp_path)
+    labels_path = data_root / "m3/labels/manual/labels_manual_modeling.csv"
+    labels = pd.read_csv(labels_path, dtype=str, keep_default_na=False)
+    labels.loc[labels["arxiv_id"] == "2601.00002", "status"] = "uncertain"
+    labels.to_csv(labels_path, index=False)
+
+    with pytest.raises(ValueError, match="uncertain labels cannot be evaluated"):
+        run_baseline(data_root, model_type="rule_based")

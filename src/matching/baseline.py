@@ -152,6 +152,9 @@ def _collect_scores(
 
 
 def _evaluate_scores(scores: _PartitionScores, threshold: float) -> dict[str, object]:
+    if any(label.status is LabelStatus.UNCERTAIN for label in scores.labels):
+        raise ValueError("uncertain labels cannot be evaluated")
+
     mrr = mean_reciprocal_rank_at_k(
         scores.ranked_lists,
         scores.groundtruths,

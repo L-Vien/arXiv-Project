@@ -193,6 +193,12 @@ Per-member Hugging Face datasets contain six configs: `papers`, `references`,
 `elements`, `hierarchy`, `bibtex`, and `predictions`. Filter each config by the
 citing `arxiv_id`; do **not** filter `references` by `ref_arxiv_id`.
 
+### Official MRR@5 rule
+
+Average over every labeled BibTeX entry in the evaluated partition. An entry
+scores zero when it has no matching reference or its correct reference is not
+in the top five. The implementation uses this denominator by default.
+
 ## 9. Remaining group decisions before full implementation
 
 These are intentionally not hardcoded because they require group/lecturer
@@ -203,5 +209,4 @@ confirmation:
 3. The frozen `partition_manifest.csv` after inventory and manual selection.
 4. Feature registry formulas and feature-schema version 1.0.
 5. Automatic matcher thresholds, selected on manual validation only.
-6. The lecturer's official treatment of no-match entries in MRR@5.
-7. Exact pinned dependency versions after the shared environment smoke test.
+6. Exact pinned dependency versions after the shared environment smoke test.
