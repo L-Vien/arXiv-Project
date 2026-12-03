@@ -57,6 +57,40 @@ def _validate_auto_label_report(path: Path) -> None:
         )
 
 
+def _validate_manual_quota(
+    manifest_rows: list[dict[str, str]], labels: list[dict[str, str]]
+) -> dict[str, dict[str, int]]:
+    assignments = {row["arxiv_id"]: row for row in manifest_rows}
+    if len(assignments) != len(manifest_rows):
+        raise ValueError("duplicate manual publication in manifest")
+    matches = Counter(
+        row["arxiv_id"] for row in labels
+        if row["status"] == "match" and row["groundtruth_arxiv_id"]
+    )
+    reviewed = Counter(row["arxiv_id"] for row in labels)
+    results: dict[str, dict[str, int]] = {}
+    for member in sorted({row["member_id"] for row in manifest_rows}):
+        papers = [row for row in manifest_rows if row["member_id"] == member]
+        partitions = Counter(row["partition"] for row in papers)
+        if len(papers) != 5 or partitions != {"train": 3, "valid": 1, "test": 1}:
+            raise ValueError(f"manual split must be 3 train, 1 valid, 1 test for {member}")
+        for row in papers:
+            paper = row["arxiv_id"]
+            if matches[paper] < 20:
+                raise ValueError(
+                    f"manual publication {paper} has {matches[paper]} confirmed matches; need at least 20"
+                )
+        total = sum(matches[row["arxiv_id"]] for row in papers)
+        if total < 100:
+            raise ValueError(f"member {member} has {total} confirmed matches; need at least 100")
+        results[member] = {
+            "publications": len(papers),
+            "reviewed_entries": sum(reviewed[row["arxiv_id"]] for row in papers),
+            "confirmed_matches": total,
+        }
+    return results
+
+
 def build_official_split(data_root: Path, output_dir: Path) -> dict[str, object]:
     m3 = data_root / "m3"
     manual_manifest_path = m3 / "manifests/partition_manifest.csv"
@@ -68,6 +102,7 @@ def build_official_split(data_root: Path, output_dir: Path) -> dict[str, object]
     manual_manifest = load_partition_manifest(manual_manifest_path)
     manual_labels = load_manual_labels(manual_labels_path, manual_manifest)
     manual_rows = _rows(manual_manifest_path)
+    manual_quota = _validate_manual_quota(manual_rows, _rows(manual_labels_path))
     auto_rows = _rows(auto_manifest_path)
     combined = manual_rows + auto_rows
     ids = [row["arxiv_id"] for row in combined]
@@ -123,6 +158,7 @@ def build_official_split(data_root: Path, output_dir: Path) -> dict[str, object]
         "automatic_publications": len(auto_rows),
         "partitions": dict(Counter(row["partition"] for row in combined)),
         "label_sources": dict(Counter(row["label_source"] for row in labels)),
+        "manual_quota": manual_quota,
     }
     (output_dir / "split_report.json").write_text(
         json.dumps(report, indent=2) + "\n", encoding="utf-8"

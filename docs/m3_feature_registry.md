@@ -74,4 +74,25 @@ Each **FeatureRow** describes one candidate pair **(arxiv_id, citation_key, ref_
 - **Validation:** sorted/unique same-publication candidates, 26 numeric values, schema version 2.0, train-only vectorizers, and missing-value rules are covered by tests/matching/test_features.py.
 - **No candidates:** keep the original BibTeX entry for downstream no-match prediction, even though it yields no feature row.
 
-**Regeneration rule:** changing cleaning changes the feature meaning and requires regenerating automatic labels, features, model files, predictions, and evaluation reports. Reviewed manual labels are retained; re-run the existing manual-label validation before combining them with regenerated automatic labels.
+The reported labels, features, models, predictions and evaluation reports use cleaning policy 2.0 and feature schema 2.0.
+
+## 4. Why these feature families matter in the current evaluation
+
+Title features compare the same work despite capitalization, LaTeX markup,
+token order and minor spelling differences. Word TF-IDF emphasizes informative
+terms; character TF-IDF can retain partial similarity when a word is malformed.
+Author overlap and coverage add identity evidence when titles are generic or
+author lists are shortened. DOI is a strong exact identifier when both sides
+provide it. Year and venue are supporting context, while missingness and
+interaction flags distinguish absent metadata from conflicting metadata.
+
+The manual candidate analysis compares 765 confirmed pairs with
+one highest-rule-score negative candidate per matching query. Median title
+Jaccard is **1.000 vs 0.167**, median word TF-IDF title cosine **1.000 vs
+0.169**, and median author Jaccard **0.500 vs 0.000**. DOI matches exactly on
+**98/765 true pairs** and **0/765** selected hard negatives. Year matches on
+**546/765 true pairs** but also **587/765 hard negatives**, so year by itself
+is not a reliable discriminator. These are descriptive comparisons on a
+high-match manual sample, not ablation results or proof of individual feature
+importance. See [M3 evaluation and analysis](m3_evaluation_analysis.md) for
+the selection rule, metric denominators and limitations.

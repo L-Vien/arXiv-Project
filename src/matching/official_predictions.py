@@ -15,6 +15,7 @@ import pyarrow.parquet as pq
 
 from .contracts import FeatureRow, Partition, PredictionRow
 from .features import FEATURE_SCHEMA_VERSION
+from .loading import iter_bibtex_records_from_file
 from .member_dataset import SCHEMAS
 from .pipeline import load_manual_labels, load_partition_manifest
 from .ranking import rank_candidate_groups
@@ -62,6 +63,21 @@ def export_predictions(
     official = data_root / "m3/official"
     manifest = load_partition_manifest(official / "partition_manifest.csv")
     labels = load_manual_labels(official / "labels_modeling.csv", manifest)
+    expected_entries = set()
+    for range_id in sorted({assignment.range_id for assignment in manifest.values()}):
+        for record in iter_bibtex_records_from_file(
+            data_root / "m2" / range_id / "bibtex.jsonl"
+        ):
+            if record.arxiv_id in manifest:
+                expected_entries.add((record.arxiv_id, record.citation_key))
+    label_entries = {(label.arxiv_id, label.citation_key) for label in labels}
+    if label_entries != expected_entries:
+        missing = sorted(expected_entries - label_entries)
+        extra = sorted(label_entries - expected_entries)
+        raise ValueError(
+            f"official labels do not cover every BibTeX entry: "
+            f"missing={missing[:3]}, extra={extra[:3]}"
+        )
     by_paper = defaultdict(list)
     for label in labels:
         by_paper[label.arxiv_id].append(label)

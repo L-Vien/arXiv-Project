@@ -216,7 +216,7 @@ def test_validate_labels_checks_status_groundtruth_and_candidate_membership():
     errors, warnings = validate_labels(labels)
 
     assert errors == []
-    assert warnings == ["Publication 2609.07834 has only 1 labels (< 20)."]
+    assert warnings == ["Publication 2609.07834 has only 1 confirmed matches (< 20)."]
 
     labels.loc[0, "groundtruth_arxiv_id"] = "1801.00001"
     errors, _ = validate_labels(labels)
@@ -244,7 +244,56 @@ def test_validate_labels_rejects_invalid_final_and_duplicate_rows():
 
     assert any("Duplicate (arxiv_id, citation_key)" in error for error in errors)
     assert any("uncertain is not allowed" in error for error in errors)
-    assert warnings == ["Publication 2609.07834 has only 2 labels (< 20)."]
+    assert warnings == ["Publication 2609.07834 has only 0 confirmed matches (< 20)."]
+
+
+def test_final_manual_quota_counts_matches_not_no_match_rows():
+    row = {
+        "arxiv_id": "2609.07834",
+        "citation_key": "key",
+        "groundtruth_arxiv_id": "",
+        "label_source": "manual",
+        "status": "no_match",
+        "annotator": "member-a",
+        "reviewer": "member-b",
+        "confidence": "",
+        "notes": "",
+        "partition": "test",
+    }
+    labels = pd.DataFrame([{**row, "citation_key": str(i)} for i in range(25)])
+
+    errors, _ = validate_labels(labels, template=labels.copy(), final=True)
+
+    assert any("0 confirmed matches" in error for error in errors)
+
+
+def test_no_match_rejects_exact_title_and_explicit_arxiv_candidate():
+    row = {
+        "arxiv_id": "2609.25048",
+        "citation_key": "zhou2026esr",
+        "groundtruth_arxiv_id": "",
+        "label_source": "manual",
+        "status": "no_match",
+        "annotator": "member-a",
+        "reviewer": "member-b",
+        "confidence": "",
+        "notes": "",
+        "bibtex_title": "Less is More: Early Stopping Rollout",
+        "bibtex_url": "https://arxiv.org/abs/2605.27028",
+        "bibtex_journal": "",
+        "candidates_json": json.dumps([{
+            "ref_arxiv_id": "2605.27028",
+            "ref_title": "Less is More: Early Stopping Rollout",
+        }]),
+    }
+    labels = pd.DataFrame([row])
+
+    errors, _ = validate_labels(labels)
+    assert any("no_match contradicts an exact-title" in error for error in errors)
+
+    labels.loc[0, "bibtex_title"] = "Different title"
+    errors, _ = validate_labels(labels)
+    assert not any("no_match contradicts an exact-title" in error for error in errors)
 
 
 def test_validate_labels_requires_independent_reviewer_for_final_valid_rows():
@@ -271,7 +320,7 @@ def test_validate_labels_requires_independent_reviewer_for_final_valid_rows():
 
     labels.loc[0, "reviewer"] = "member-b"
     errors, _ = validate_labels(labels, final=True)
-    assert errors == []
+    assert any("0 confirmed matches" in error for error in errors)
 
 
 def test_build_parser_supports_prepare_review_command():

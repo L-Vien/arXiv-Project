@@ -195,7 +195,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--data-root",
         type=Path,
-        help="Legacy data root containing m2/<range> and corpus/<range>.",
+        help="Data root containing m2/<range> and m1/<range>.",
     )
     parser.add_argument("--range-id", help="Range name used with --data-root.")
     parser.add_argument("--paper-ids", required=True, type=Path)

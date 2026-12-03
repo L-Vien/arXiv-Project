@@ -22,7 +22,7 @@ def test_inventory_aggregates_bibtex_and_reference_quality_by_publication(tmp_pa
         ],
     )
     _write_json(
-        tmp_path / "corpus" / "range-01" / "2609-07834" / "references.json",
+        tmp_path / "m1" / "range-01" / "2609-07834" / "references.json",
         {
             "arxiv_id": "2609.07834",
             "references": [

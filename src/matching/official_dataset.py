@@ -93,7 +93,7 @@ def export_source_tables(
     try:
         for range_id, ids in sorted(by_range.items()):
             for paper in sorted(ids):
-                directory = data_root / "corpus" / range_id / paper.replace(".", "-", 1)
+                directory = data_root / "m1" / range_id / paper.replace(".", "-", 1)
                 metadata = json.loads(
                     (directory / "metadata.json").read_text(encoding="utf-8")
                 )

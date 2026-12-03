@@ -35,7 +35,7 @@ def test_export_covers_assigned_corpus_but_limits_predictions(tmp_path: Path) ->
     (ids / "m.txt").write_text("2609.00001\n2609.00002\n", encoding="utf-8")
 
     for paper in ("2609.00001", "2609.00002"):
-        directory = data / "corpus/range-01" / paper.replace(".", "-", 1)
+        directory = data / "m1/range-01" / paper.replace(".", "-", 1)
         directory.mkdir(parents=True)
         (directory / "metadata.json").write_text(
             json.dumps({"arxiv_id": paper, "title": "Paper"}), encoding="utf-8"

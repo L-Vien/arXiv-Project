@@ -21,18 +21,11 @@ and make the exact assignment reproducible.
 The frozen paper-ID lists in `input/member-paper-ids/`, rather than numeric
 start/end comparisons, must be used when filtering a cross-month range.
 
-## 3. Portable frozen-input manifest
+## 3. Input layout
 
-`input/input_manifest.json` uses paths relative to the runtime data root.
-Before the first full M3 run, copy it to:
-
-```text
-<data-root>/m3/frozen-inputs/input_manifest.json
-```
-
-Then replace `pending` fields with the M2 commit, freeze timestamp, row counts,
-file sizes, SHA-256 checksums, and validation result. The confirmed M2 layout
-is `m2/range-XX/{bibtex,elements,hierarchy}.jsonl`.
+`input/input_manifest.json` describes paths relative to the runtime data root.
+The M1 inputs are under `m1/range-XX/<paper-id>/`, and the M2 tables are under
+`m2/range-XX/{bibtex,elements,hierarchy}.jsonl`.
 
 ## 3.1 Loader interface
 
@@ -49,7 +42,7 @@ iter_matchable_reference_records_from_directory(path) -> Iterator[ReferenceRecor
 
 `iter_bibtex_records` reads `m2/<range_id>/bibtex.jsonl` one row at a time.
 `iter_matchable_reference_records` reads M1
-`corpus/<range_id>/<paper>/references.json` and yields only references with a
+`m1/<range_id>/<paper>/references.json` and yields only references with a
 non-null `ref_arxiv_id`; raw references without an arXiv target remain in M1
 for the final Hugging Face `references` table.
 
@@ -62,7 +55,7 @@ preferred interface for CLI validation.
 
 The public `references` Parquet table keeps the required course schema only.
 M3 reads the M1 schema-v2 working records, whose additional fields are retained
-in the corpus and loader contract:
+in the M1 output and loader contract:
 
 | Field | Meaning | Use in matching |
 | --- | --- | --- |
@@ -158,10 +151,12 @@ Before labeling, validate M3 input records per range:
 - publication assigned to more than one split.
 
 The publication inventory contains `bibtex_count`, `reference_count`,
-`arxiv_reference_count`, title/author/year missing rates, and duplicate
-reference count. Minh Thư should choose manual papers from it, favoring 20–35
-BibTeX entries, several arXiv-reference candidates, no duplicate references,
-and low missing rates.
+`arxiv_reference_count`, `estimated_matchable_entries`, title/author/year
+missing rates, and duplicate reference count. The selection script screens for
+at least 30 plausible matches in its preferred tier, using same-paper arXiv ID,
+DOI, and title signals; it relaxes this threshold if the range has too few
+candidates. The estimate is a review aid, not a substitute for the 20
+human-confirmed matches required in each official manual publication.
 
 ## 7. Manual and automatic labels
 
@@ -170,10 +165,33 @@ one backup publication. The labeling tool receives BibTeX records, references,
 candidate pairs, and the assignment manifest; it emits one `LabelRecord` per
 BibTeX entry.
 
-Manual labels are reviewed before use. Train labels develop rules/models;
-validation labels choose thresholds/models; manual test labels are held out.
+The lecturer's Q&A clarifies that the manual-label requirement counts confirmed
+BibTeX–reference matches. Each of a member's five official manual publications
+needs at least 20 matching pairs, giving at least 100 per member. A reviewed
+`no_match` entry remains in the internal entry table as an all-negative row but
+does not count toward this quota or the MRR query set. Selection uses a
+reproducible *estimate* of matchable entries; only human-confirmed matches
+satisfy the quota. Final-label validation and official-split validation both
+enforce these counts.
+
+Manual labels are reviewed before use. A fixed-weight rule uses manual
+validation labels to choose one threshold before automatic labeling; no
+trained matching model generates automatic labels. Supervised rankers are
+trained only after the manual and automatic pools are assembled. Manual test
+labels are held out from threshold and model selection.
 Automatic labeling runs only on non-manual publications after a single shared
 threshold is frozen. Automatic labels and manual labels are stored separately.
+The automatic pool is a reproducible random sample of at least 10% of eligible
+non-manual publications per member. A sampled publication remains in that
+10% even if the heuristic matches zero BibTeX entries; there is no minimum
+automatic-match count per publication. The auto-label report records how many
+sampled publications have zero matches.
+
+For `predictions`, the project chooses the lecturer-accepted full-entry option:
+one row per BibTeX entry in each selected manual or automatic publication.
+Reviewed `no_match` entries have null ground truth and remain outside MRR@5's
+query set. The lecturer also accepts a match-only prediction table, but the
+full-entry output preserves coverage and supports separate no-match analysis.
 
 ## 8. Outputs and ownership
 
@@ -195,18 +213,23 @@ citing `arxiv_id`; do **not** filter `references` by `ref_arxiv_id`.
 
 ### Official MRR@5 rule
 
-Average over every labeled BibTeX entry in the evaluated partition. An entry
-scores zero when it has no matching reference or its correct reference is not
-in the top five. The implementation uses this denominator by default.
+Let Q contain only labeled BibTeX entries whose ground-truth reference exists.
+Average reciprocal rank over Q. An entry scores zero if its correct reference
+is outside the top five. Entries with no matching reference are excluded from
+Q; when Q is empty, MRR@5 is undefined (`null` in reports). Reports include
+`mrr_queries = |Q|` and `queries` for all labeled entries. No-match precision,
+recall, and F1 are separate diagnostics over the labeled entries.
 
-## 9. Remaining group decisions before full implementation
+## 9. Dataset and evaluation results
 
-These are intentionally not hardcoded because they require group/lecturer
-confirmation:
-
-1. The actual M2 export location and its final commit/hash/checksums.
-2. The 25 manual publications and one backup per member.
-3. The frozen `partition_manifest.csv` after inventory and manual selection.
-4. Feature registry formulas and feature-schema version 1.0.
-5. Automatic matcher thresholds, selected on manual validation only.
-6. Exact pinned dependency versions after the shared environment smoke test.
+The final dataset uses 25 reviewed manual publications with 765 confirmed
+matching pairs, meeting at least 20 pairs per paper and 100 per member. It
+uses 2,495 different automatic publications labeled by the predetermined rule
+with threshold 0.43, selected on manual validation before any learned-model
+training. The official publication split is 2,500 train / 10 valid / 10 test;
+the 26-feature matrix has 2,731,544 same-paper candidate pairs. The internal
+entry table has 115,223 rows, including no-match rows; 42,707 rows are
+match pairs. Predictions and all six Parquet tables were exported;
+all five range-scoped member packages passed validation. Exact commands are in `src/matching/README.md`, and metrics,
+selection logic and limitations are in `docs/m3_model_selection.md` and
+`docs/m3_evaluation_analysis.md`.

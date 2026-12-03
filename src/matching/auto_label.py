@@ -36,6 +36,19 @@ MANIFEST_FIELDS = ("arxiv_id", "member_id", "range_id", "partition", "label_sour
 def _manual_ids(data_root: Path) -> set[str]:
     m3 = data_root / "m3"
     manual = set(load_partition_manifest(m3 / "manifests/partition_manifest.csv"))
+    spare_manifest = m3 / "manifests/spare_manifest.csv"
+    if spare_manifest.is_file():
+        with spare_manifest.open(newline="", encoding="utf-8-sig") as handle:
+            manual.update(
+                normalize_arxiv_id(row["arxiv_id"])
+                for row in csv.DictReader(handle)
+            )
+    previous_official = m3 / "official/partition_manifest.csv"
+    if previous_official.is_file():
+        manual.update(
+            paper for paper, row in load_partition_manifest(previous_official).items()
+            if row.label_source.value == "manual"
+        )
     for path in (m3 / "labeling").glob("range-*/labels_final.csv"):
         with path.open(newline="", encoding="utf-8-sig") as handle:
             for row in csv.DictReader(handle):
@@ -51,10 +64,15 @@ def _tokens(value: str | None) -> frozenset[str]:
 
 
 @lru_cache(maxsize=65_536)
-def _author_keys(authors: tuple[str, ...]) -> frozenset[str]:
-    return frozenset(
+def _normalized_authors(authors: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(
         key for author in authors if (key := normalize_match_author(author))
     )
+
+
+@lru_cache(maxsize=65_536)
+def _author_keys(authors: tuple[str, ...]) -> frozenset[str]:
+    return frozenset(_normalized_authors(authors))
 
 
 def _similarity(left: AbstractSet[str], right: AbstractSet[str]) -> float:
@@ -78,6 +96,8 @@ def _reference_quality(value: ReferenceRecord) -> tuple[int, int, str]:
 
 
 def _score(bib: BibtexRecord, ref: ReferenceRecord) -> float:
+    normalized_authors_b = _normalized_authors(bib.authors)
+    normalized_authors_r = _normalized_authors(ref.ref_authors)
     authors_b = _author_keys(bib.authors)
     authors_r = _author_keys(ref.ref_authors)
     overlap = len(authors_b & authors_r)
@@ -88,6 +108,11 @@ def _score(bib: BibtexRecord, ref: ReferenceRecord) -> float:
             "author_bib_coverage": overlap / len(authors_b)
             if authors_b and authors_r
             else 0.0,
+            "first_author_match": int(bool(
+                normalized_authors_b
+                and normalized_authors_r
+                and normalized_authors_b[0] == normalized_authors_r[0]
+            )),
             "year_exact": int(
                 bib.year is not None and bib.year == ref.ref_publication_year
             ),
@@ -138,7 +163,7 @@ def auto_label(
     data_root: Path,
     output_dir: Path,
     *,
-    threshold: float = 0.39,
+    threshold: float,
     seed: int = 42,
     fraction: float = 0.10,
     max_publications_per_member: int | None = None,
@@ -153,6 +178,7 @@ def auto_label(
     labels: list[dict[str, str]] = []
     assignments: list[dict[str, str]] = []
     by_member: dict[str, dict[str, int]] = {}
+    publications_without_matches = 0
     with (ROOT / "input/member_ranges.csv").open(
         newline="", encoding="utf-8"
     ) as handle:
@@ -191,7 +217,7 @@ def auto_label(
             if record.arxiv_id in selected:
                 bibtex[record.arxiv_id].append(record)
         reference_paths = {}
-        for path in (data_root / "corpus" / range_id).glob("*/references.json"):
+        for path in (data_root / "m1" / range_id).glob("*/references.json"):
             paper = normalize_arxiv_id(path.parent.name.replace("-", ".", 1))
             if paper in selected:
                 reference_paths[paper] = path
@@ -201,6 +227,7 @@ def auto_label(
             )
 
         counts = {"train": 0, "valid": 0, "test": 0}
+        member_without_matches = 0
         for paper in sorted(selected):
             partition = partitions[paper]
             counts[partition] += 1
@@ -214,6 +241,7 @@ def auto_label(
                 }
             )
             refs = _references(reference_paths[paper], paper)
+            paper_matches = 0
             for bib in bibtex[paper]:
                 ranked = sorted(
                     ((_score(bib, ref), ref.ref_arxiv_id) for ref in refs),
@@ -229,6 +257,7 @@ def auto_label(
                     label_source="automatic",
                     status="match" if best and best[0] >= threshold else "no_match",
                 )
+                paper_matches += label.status.value == "match"
                 labels.append(
                     {
                         "arxiv_id": paper,
@@ -241,9 +270,13 @@ def auto_label(
                         "partition": partition,
                     }
                 )
+            if paper_matches == 0:
+                member_without_matches += 1
+                publications_without_matches += 1
         by_member[member_id] = {
             "remaining": len(remaining),
             "eligible": len(eligible),
+            "publications_without_matches": member_without_matches,
             **counts,
         }
 
@@ -258,6 +291,7 @@ def auto_label(
         "seed": seed,
         "fraction": fraction,
         "publications": len(assignments),
+        "publications_without_matches": publications_without_matches,
         "labels": len(labels),
         "matches": sum(row["status"] == "match" for row in labels),
         "by_member": by_member,
@@ -277,7 +311,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-root", type=Path, default=ROOT.parent / "data")
     parser.add_argument("--output-dir", type=Path)
-    parser.add_argument("--threshold", type=float, default=0.39)
+    parser.add_argument("--threshold", type=float, required=True)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--fraction", type=float, default=0.10)
     parser.add_argument(

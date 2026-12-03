@@ -29,27 +29,18 @@ def test_reciprocal_rank_normalizes_arxiv_ids():
     assert reciprocal_rank_at_k(["arXiv:1706.03762v2"], "1706.03762") == 1.0
 
 
-def test_mrr_includes_no_match_as_zero_by_default():
-    ranked = [["1706.03762"], []]
-    truth = ["1706.03762", None]
+def test_mrr_uses_only_entries_with_a_matching_reference_by_default():
+    ranked = [["1706.03762"], [], ["1801.00001"]]
+    truth = ["1706.03762", None, "1706.03763"]
 
     assert mean_reciprocal_rank_at_k(ranked, truth) == 0.5
-    assert mean_reciprocal_rank_at_k(
-        ranked,
-        truth,
-        include_no_match_as_zero=False,
-    ) == 1.0
 
 
 def test_mrr_rejects_mismatched_input_lengths_and_empty_evaluation_set():
     with pytest.raises(ValueError, match="equal length"):
         mean_reciprocal_rank_at_k([["1706.03762"]], [])
     with pytest.raises(ValueError, match="no evaluated"):
-        mean_reciprocal_rank_at_k(
-            [[]],
-            [None],
-            include_no_match_as_zero=False,
-        )
+        mean_reciprocal_rank_at_k([[]], [None])
 
 
 def test_no_match_metrics_include_threshold_boundary_and_missing_candidates():

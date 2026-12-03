@@ -15,12 +15,13 @@ from src.matching.selection import (
 def _inventory_rows(count):
     rows = []
     for number in range(1, count + 1):
-        bibtex_count = 19 + number
-        arxiv_reference_count = 8
+        bibtex_count = 24 + number
+        arxiv_reference_count = 25
         rows.append(
             {
                 "arxiv_id": f"2609.{number:05d}",
                 "bibtex_count": bibtex_count,
+                "estimated_matchable_entries": 24 + number,
                 "reference_count": arxiv_reference_count,
                 "arxiv_reference_count": arxiv_reference_count,
                 "duplicate_reference_count": 0,
@@ -82,7 +83,7 @@ def test_build_inventory_counts_bibtex_and_reference_quality(tmp_path):
     _write_jsonl(
         bibtex,
         [
-            {"arxiv_id": "2609.07834", "citation_key": "a"},
+            {"arxiv_id": "2609.07834", "citation_key": "a", "title": "A detailed study of citation matching"},
             {"arxiv_id": "2609-07834", "citation_key": "b"},
             {"arxiv_id": "2609.07835", "citation_key": "c"},
         ],
@@ -93,7 +94,7 @@ def test_build_inventory_counts_bibtex_and_reference_quality(tmp_path):
         {
             "arxiv_id": "2609.07834",
             "references": [
-                {"arxiv_id": "2609.07834", "ref_arxiv_id": "1706.03762"},
+                {"arxiv_id": "2609.07834", "ref_arxiv_id": "1706.03762", "ref_title": "A detailed study of citation matching"},
                 {"arxiv_id": "2609.07834", "ref_arxiv_id": None},
             ],
         },
@@ -114,6 +115,7 @@ def test_build_inventory_counts_bibtex_and_reference_quality(tmp_path):
     assert row["bibtex_count"] == 2
     assert row["reference_count"] == 2
     assert row["arxiv_reference_count"] == 1
+    assert row["estimated_matchable_entries"] == 1
 
 
 def test_select_manual_filters_eligibility_and_assigns_partitions_deterministically():
@@ -139,6 +141,17 @@ def test_select_manual_filters_eligibility_and_assigns_partitions_deterministica
     assert set(selected["member_id"]) == {"24127023"}
     assert set(selected["range_id"]) == {"range-01"}
     assert set(selected["label_source"]) == {"manual"}
+    assert selected["estimated_matchable_entries"].min() >= 20
+
+
+def test_select_manual_rejects_many_bibtex_entries_without_plausible_matches():
+    inventory = pd.DataFrame(_inventory_rows(7))
+    inventory.loc[0, "bibtex_count"] = 80
+    inventory.loc[0, "estimated_matchable_entries"] = 0
+
+    selected = select_manual(inventory, "24127023", "range-01")
+
+    assert "2609.00001" not in set(selected["arxiv_id"])
 
 
 def test_select_manual_requires_six_eligible_publications():

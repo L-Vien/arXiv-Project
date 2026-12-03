@@ -15,16 +15,16 @@
   },
   "inputs": {
     "m1_corpus_root": {
-      "relative_path": "corpus",
+      "relative_path": "m1",
       "required": true,
-      "description": "M1 corpus grouped as corpus/range-XX/<paper-slug>/metadata.json."
+      "description": "Enriched M1 output grouped as m1/range-XX/<paper-slug>/metadata.json."
     },
     "m1_metadata": {
-      "relative_glob": "corpus/range-*/**/metadata.json",
+      "relative_glob": "m1/range-*/**/metadata.json",
       "required": true
     },
     "m1_references": {
-      "relative_glob": "corpus/range-*/**/references.json",
+      "relative_glob": "m1/range-*/**/references.json",
       "required": true
     },
     "m2_bibtex": {
