@@ -26,6 +26,7 @@ logs/
 *.log
 samples/
 out/
+poster/
 # Keep small, versioned M3 input definitions.  Generated corpus data stays out
 # of Git under ../data/.
 input/*

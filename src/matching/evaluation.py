@@ -49,14 +49,11 @@ def mean_reciprocal_rank_at_k(
     groundtruth_arxiv_ids: Iterable[str | None],
     *,
     k: int = 5,
-    include_no_match_as_zero: bool = True,
 ) -> float:
-    """Compute MRR, counting no-match entries as zero by default.
+    """Compute MRR over entries with a matching reference.
 
-    The default follows the M3 evaluation rule: average over every labeled
-    citation, assigning zero when no correct reference exists in the top ``k``.
-    Set ``include_no_match_as_zero=False`` only for a positive-match-only
-    diagnostic.
+    A matching entry scores zero when its correct reference is outside the top
+    ``k``. Entries with no matching reference are excluded from the query set.
     """
 
     _validate_k(k)
@@ -70,7 +67,7 @@ def mean_reciprocal_rank_at_k(
     ):
         if ranked is sentinel or groundtruth is sentinel:
             raise ValueError("ranked candidates and ground truths must have equal length")
-        if groundtruth is None and not include_no_match_as_zero:
+        if groundtruth is None:
             continue
         total += reciprocal_rank_at_k(ranked, groundtruth, k=k)  # type: ignore[arg-type]
         evaluated += 1

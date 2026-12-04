@@ -105,10 +105,10 @@ def iter_reference_documents(
     data_root: Path,
     range_id: str,
 ) -> Iterator[tuple[str, list[dict[str, Any]]]]:
-    """Yield raw M1 references from the conventional corpus layout."""
+    """Yield raw M1 references from the frozen M1 output."""
 
-    corpus_range = _range_directory(data_root, "corpus", range_id)
-    yield from iter_reference_documents_from_directory(corpus_range)
+    m1_range = _range_directory(data_root, "m1", range_id)
+    yield from iter_reference_documents_from_directory(m1_range)
 
 
 def iter_matchable_reference_records_from_directory(
@@ -148,7 +148,7 @@ def iter_matchable_reference_records(
     data_root: Path,
     range_id: str,
 ) -> Iterator[ReferenceRecord]:
-    """Yield matchable references from the conventional corpus layout."""
+    """Yield matchable references from the frozen M1 output."""
 
-    corpus_range = _range_directory(data_root, "corpus", range_id)
-    yield from iter_matchable_reference_records_from_directory(corpus_range)
+    m1_range = _range_directory(data_root, "m1", range_id)
+    yield from iter_matchable_reference_records_from_directory(m1_range)

@@ -26,6 +26,8 @@ from typing import Any
 
 import pandas as pd
 
+from .cleaning import find_arxiv_id, normalize_match_text
+
 try:
     from rapidfuzz import fuzz
 
@@ -56,7 +58,7 @@ VALID_CONFIDENCE = {"high", "medium", "low"}
 
 PUB_ID_RE = re.compile(r"^\d{4}\.\d{4,5}$")
 ARXIV_IN_TEXT_RE = re.compile(r"(\d{4}\.\d{4,5})")
-MIN_LABELS_PER_PUB = 20
+MIN_MATCHES_PER_PUB = 20
 REVIEW_REQUIRED_PARTITIONS = {"valid", "test"}
 
 
@@ -539,13 +541,46 @@ def validate_labels(
             except (json.JSONDecodeError, TypeError):
                 errors.append(f"Row {row_number}: invalid candidates_json.")
 
-    # --- per-publication size ---
-    counts = labels.groupby("arxiv_id").size()
-    for pub, n in counts.items():
-        if n < MIN_LABELS_PER_PUB:
-            warnings.append(
-                f"Publication {pub} has only {n} labels (< {MIN_LABELS_PER_PUB})."
-            )
+        if status == "no_match" and has_candidates and "bibtex_title" in labels.columns:
+            try:
+                candidates = json.loads(clean_text(row["candidates_json"]) or "[]")
+                hint = find_arxiv_id(
+                    row.get("bibtex_url"), row.get("bibtex_journal")
+                )
+                title = normalize_match_text(row["bibtex_title"])
+                if hint and title and any(
+                    isinstance(candidate, dict)
+                    and normalize_arxiv_id(candidate.get("ref_arxiv_id")) == hint
+                    and normalize_match_text(candidate.get("ref_title")) == title
+                    for candidate in candidates
+                ):
+                    errors.append(
+                        f"Row {row_number}: no_match contradicts an exact-title "
+                        f"arXiv candidate {hint}; review this entry."
+                    )
+            except (json.JSONDecodeError, TypeError):
+                errors.append(f"Row {row_number}: invalid candidates_json.")
+
+    # A reviewed no_match row preserves entry coverage but is not a matching label.
+    match_counts = labels.loc[
+        (labels["status"] == "match") & (labels["groundtruth_arxiv_id"] != "")
+    ].groupby("arxiv_id").size()
+    for pub in labels["arxiv_id"].unique():
+        count = int(match_counts.get(pub, 0))
+        if count >= MIN_MATCHES_PER_PUB:
+            continue
+        partition = (
+            clean_text(labels.loc[labels["arxiv_id"] == pub, "partition"].iloc[0]).lower()
+            if has_partition else ""
+        )
+        message = (
+            f"Publication {pub} has only {count} confirmed matches "
+            f"(< {MIN_MATCHES_PER_PUB})."
+        )
+        if final and partition != "spare":
+            errors.append(message)
+        else:
+            warnings.append(message)
 
     # reviewer on train rows in final mode is recommended, not mandatory
     if final and has_partition:
@@ -619,9 +654,9 @@ def command_validate(args):
     print("\nValidation passed!")
     print("------------------------------------------")
     print(f"Output: {args.output}")
-    print(f"Total labels: {len(output)}")
-    print("\nLabels per publication:")
-    print(output.groupby("arxiv_id").size().to_string())
+    print(f"Reviewed entries: {len(output)}")
+    print("\nConfirmed matches per publication:")
+    print(output[output["status"] == "match"].groupby("arxiv_id").size().to_string())
     print("\nStatus distribution:")
     print(output["status"].value_counts(dropna=False))
     return 0

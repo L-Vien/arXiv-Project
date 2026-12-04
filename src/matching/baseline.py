@@ -155,11 +155,11 @@ def _evaluate_scores(scores: _PartitionScores, threshold: float) -> dict[str, ob
     if any(label.status is LabelStatus.UNCERTAIN for label in scores.labels):
         raise ValueError("uncertain labels cannot be evaluated")
 
-    mrr = mean_reciprocal_rank_at_k(
-        scores.ranked_lists,
-        scores.groundtruths,
-        k=5,
-        include_no_match_as_zero=True,
+    mrr_queries = sum(groundtruth is not None for groundtruth in scores.groundtruths)
+    mrr = (
+        mean_reciprocal_rank_at_k(scores.ranked_lists, scores.groundtruths, k=5)
+        if mrr_queries
+        else None
     )
     no_match = evaluate_no_match(
         scores.true_no_match,
@@ -168,6 +168,7 @@ def _evaluate_scores(scores: _PartitionScores, threshold: float) -> dict[str, ob
     )
     return {
         "queries": len(scores.labels),
+        "mrr_queries": mrr_queries,
         "mrr_at_5": mrr,
         "no_match_precision": no_match.precision,
         "no_match_recall": no_match.recall,

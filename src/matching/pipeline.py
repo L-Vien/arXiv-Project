@@ -276,7 +276,7 @@ def _range_records(
     """Load only selected BibTeX/reference records for one range."""
 
     bibtex_path = data_root / "m2" / range_id / "bibtex.jsonl"
-    corpus_path = data_root / "corpus" / range_id
+    m1_path = data_root / "m1" / range_id
     bibtex_records = [
         record
         for record in iter_bibtex_records_from_file(bibtex_path)
@@ -284,7 +284,7 @@ def _range_records(
     ]
     reference_records = [
         record
-        for record in iter_matchable_reference_records_from_directory(corpus_path)
+        for record in iter_matchable_reference_records_from_directory(m1_path)
         if record.arxiv_id in publication_ids
     ]
     return bibtex_records, reference_records

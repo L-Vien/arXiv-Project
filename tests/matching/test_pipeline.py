@@ -95,7 +95,7 @@ def _fixture_data_root(tmp_path: Path) -> tuple[Path, Path, Path]:
         ],
     )
     _write_jsonl(
-        data_root / "corpus/range-01/2601-00001/references.json",
+        data_root / "m1/range-01/2601-00001/references.json",
         [
             {
                 "arxiv_id": "2601.00001",
@@ -110,7 +110,7 @@ def _fixture_data_root(tmp_path: Path) -> tuple[Path, Path, Path]:
         ],
     )
     _write_jsonl(
-        data_root / "corpus/range-01/2601-00002/references.json",
+        data_root / "m1/range-01/2601-00002/references.json",
         [{"arxiv_id": "2601.00002", "references": []}],
     )
     return data_root, manifest_path, labels_path

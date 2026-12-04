@@ -182,6 +182,11 @@ def test_baseline_cli_writes_reusable_model_and_report(tmp_path: Path, capsys) -
     assert payload["cleaning_policy_version"] == "2.0"
     assert payload["threshold_selected_on"] == "valid"
     assert payload["feature_counts"] == {"train": 2, "valid": 1, "test": 1}
+    assert payload["valid"]["queries"] == 1
+    assert payload["valid"]["mrr_queries"] == 0
+    assert payload["valid"]["mrr_at_5"] is None
+    assert payload["test"]["mrr_queries"] == 1
+    assert payload["test"]["mrr_at_5"] == 1.0
     assert "baseline" in capsys.readouterr().out
 
 

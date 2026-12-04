@@ -71,7 +71,7 @@ def test_bibtex_loader_accepts_an_explicit_file_path(tmp_path):
 
 def test_reference_loader_excludes_non_matchable_references(tmp_path):
     _write_json(
-        tmp_path / "corpus" / "range-01" / "2609-07834" / "references.json",
+        tmp_path / "m1" / "range-01" / "2609-07834" / "references.json",
         {
             "arxiv_id": "2609.07834",
             "references": [
@@ -103,7 +103,7 @@ def test_reference_loader_excludes_non_matchable_references(tmp_path):
 
 def test_reference_loader_rejects_a_reference_owned_by_another_citing_paper(tmp_path):
     _write_json(
-        tmp_path / "corpus" / "range-01" / "2609-07834" / "references.json",
+        tmp_path / "m1" / "range-01" / "2609-07834" / "references.json",
         {
             "arxiv_id": "2609.07834",
             "references": [{"arxiv_id": "2609.07835", "ref_arxiv_id": "1706.03762"}],
