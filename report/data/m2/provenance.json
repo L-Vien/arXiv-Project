@@ -1,0 +1,40 @@
+{
+  "source_root": "m2",
+  "ranges": {
+    "range-01": {
+      "statistics_sha256": "c2f4452792802ef34a126ff655a575bc18f3fdbd0a3e0671a9a7ebe9a5192152",
+      "benchmark_sha256": "ec6c99e5e6320629b2a58f5a3e6c0d62452efe64aef108bc3926b69094cf0e75",
+      "validation_report_sha256": "003cbb123f8d4eedc20522e594bc3dd886498c774019525865c5ae70de88ab02",
+      "version_manifest_sha256": "534cafec6aebe3107899a6e253a36269093c5100541e4a656fcec9bdfe77251d",
+      "elements_sha256": "f862ee54407a810d7f834f262e26128ee096f1dd54a86409d86d454910666e72"
+    },
+    "range-02": {
+      "statistics_sha256": "cadc086d8b1ff2e9e87351318e295a827694c63e02350e8efc9635da52f2f1c8",
+      "benchmark_sha256": "5846c057088e7efbb93a64d712d2e22a9e59a0f6cbdda006cd1337f32bc4b1d6",
+      "validation_report_sha256": "16b9c66f19f3a7997a0aa662518af60e4c936df1706cbb2c4c8b18ec73da71ed",
+      "version_manifest_sha256": "28e875252ccd857eb91c6d0c33514caba676e39d9834684233484f07f5b56855",
+      "elements_sha256": "f16123c23232a6d36c899efb2b62322ae6a219f37cac274e13c085e925cbdfcc"
+    },
+    "range-03": {
+      "statistics_sha256": "7635706959f04f84c82b7785c79637d70ca24589998380d1d5397713325e0f33",
+      "benchmark_sha256": "4e66bb2248733d69574153970c86f80dd88c5b9abd69309aa53b1f462de2ca73",
+      "validation_report_sha256": "c24203d64c68b55af9fe5a9205da548dee0d3b55a4e6ed2eddf28cf7e86228f0",
+      "version_manifest_sha256": "19b33aee6da798cee9bac456a09aa2eedc41dc3f7d0a325e331080cf34c9e2ea",
+      "elements_sha256": "61c816692ef2af21ff3b4c8454ac96a1d5cb871cb8f3fb79584d9844f5dea01e"
+    },
+    "range-04": {
+      "statistics_sha256": "04b6e624e885beb9e2f77ad39fe37531e5f8104627a3690a262a66982816a81e",
+      "benchmark_sha256": "9ac6754a6d147ecf0aaa4f047c122bc79514679eae5942f0d42fb2b4420fa352",
+      "validation_report_sha256": "bc3f222c58934b2fbac15dc0c615346eb9f9c1ae98268667dd1dd32507546666",
+      "version_manifest_sha256": "33acb84cf440ce1ea9c7c333fbfa318837b46efb8f5962b1a225172a4ccb11b6",
+      "elements_sha256": "c83d019eed5e3da6bd86add4cfaec8b4049e837b484f84a9b066c3446e543c91"
+    },
+    "range-05": {
+      "statistics_sha256": "156f87956025ae6aa2c0ce95501e5c5bed3749299afb627d891f060b013586c0",
+      "benchmark_sha256": "9606d56fd240c09a47dda27ade6f689bee343b57c420c4a0dca7dfb5d065343a",
+      "validation_report_sha256": "04d29f5068829ee889a1d69545b61c484ff7210e29bee0a78358a94888848cc6",
+      "version_manifest_sha256": "43e2f784e1f16b74e06237760f6baabdcf356cb9b76b886075e744d8ef22f612",
+      "elements_sha256": "5cdc68f8eeb9ac7e225a9cff0c10fa9612f30b5e3d7cac8be5101e17bebc8ac8"
+    }
+  }
+}

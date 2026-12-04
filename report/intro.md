@@ -4,11 +4,11 @@
 **Institution:** University of Science, VNU-HCM  
 **Group:** Group 4  
 **Members:**  
-*Phan Văn Bá Đạt - 24127023*  
-*Nguyễn Bá Quốc Học - 24127045*  
-*Dương Bảo Nhi - 24127096*  
-*Nguyễn Trần Lan Viên - 24127268*  
-*Phạm Minh Thư - 24217550*  
+*Phan Văn Bá Đạt*  
+*Nguyễn Bá Quốc Học*  
+*Dương Bảo Nhi*  
+*Nguyễn Trần Lan Viên*  
+*Phạm Minh Thư*  
 
 ## Project Overview
 
@@ -22,9 +22,9 @@ The project consists of three milestones:
 
 ## Report Organization
 
-This Jupyter Book documents the implementation methods, system architecture, data collection results, and performance evaluation of the project.
+This Jupyter Book has two main chapters: Milestone 1 documents crawling, corpus coverage, and scraper performance; Milestone 2 documents hierarchical parsing, standardization, deduplication, and parser performance. The appendix lists references.
 
 ## Repositories
 
 - Source Code: https://github.com/L-Vien/arXiv-Project
-- Report: [Insert GitHub Pages URL]
+- Report: https://l-vien.github.io/arXiv-Project-Report
