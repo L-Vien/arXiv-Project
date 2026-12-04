@@ -1,254 +1,79 @@
-# Technical Specification — Milestone 1: Crawling
+# Technical specification — arXiv corpus and citation matching
 
-## 1. Scope
+## 1. System overview
 
-This milestone builds a working corpus of assigned arXiv papers. For each discovered paper, the system retrieves every available version, downloads its source, stores paper metadata, and collects reference metadata from Semantic Scholar.
-
-The current specification covers Milestone 1 only. Later milestones will define their own technical specifications when their implementations are added.
+The project turns assigned arXiv IDs into a versioned paper corpus, extracts structured content and BibTeX citations, then ranks arXiv references for each citation. The three milestones form one data flow:
 
 ```text
 Assigned arXiv IDs
-        ↓
-Paper and version discovery
-        ↓
-Source download and processing
-        ↓
-Paper metadata and reference metadata
+  → M1: papers, versions, sources, reference metadata
+  → M2: elements, hierarchy, BibTeX entries
+  → M3: labeled citation–reference pairs, features, ranked predictions
+  → six Parquet tables for group and member datasets
 ```
 
-## 2. System boundaries
+M1 and M2 process the assigned corpus. M3 trains and evaluates on selected publications, while its dataset export includes the full M1/M2 corpus. Generated corpus files, labels, models and Parquet outputs live outside the source repository; code, tests, input lists and documentation remain in it.
 
-### Included
+## 2. Shared identifiers and data boundaries
 
-- Targeted discovery of assigned arXiv IDs.
-- Retrieval of all available versions of each discovered paper.
-- Download and integrity verification of source files.
-- Extraction of usable text sources and paper metadata.
-- Reference metadata retrieval through Semantic Scholar.
-- Checkpointing, retry handling, logging, testing, and performance measurement.
+The stable paper key is the base arXiv ID without a version suffix, URL or `arXiv:` prefix. A version number belongs in a separate field. Filesystem directory slugs are storage details and never table keys. `arxiv_id` identifies the citing paper; `ref_arxiv_id` identifies a cited paper. Every candidate pair must belong to one citing paper.
 
-### Excluded from the source repository
+`input/member_ranges.csv` records member ownership; frozen ID lists in `input/member-paper-ids/` define the exact assigned papers, including cross-month ranges. M1's working corpus uses `corpus/<paper-key>/`; the M3 input snapshot uses `m1/range-XX/<paper-key>/` and M2 tables use `m2/range-XX/*.jsonl`. `input/input_manifest.json` describes these paths relative to the runtime data root. M3 uses `M3_DATA_ROOT` or `--data-root` so local and Colab runs share the same identifiers and logic.
 
-- Crawled source archives and corpus data.
-- Generated run outputs, logs, caches, and notebook checkpoints.
-- API keys and other secrets.
+Missing scalar metadata is null, not a string sentinel. An empty author list represents no known authors. Publication year and first arXiv submission date are distinct: a missing publication year is never filled from `ref_submission_date`.
 
-These artifacts are stored outside the source repository or in local environment configuration.
+## 3. M1 — crawling and reference collection
 
-## 3. Repository organization
+`src/crawling/pipeline.py` discovers assigned papers and all available versions through arXiv, downloads each source (or a PDF fallback where applicable), verifies file integrity, and extracts usable `.tex`, `.bib` and `.bbl` files. `metadata.json` stores paper metadata. `references.json` stores Semantic Scholar reference metadata and the arXiv identifiers needed by M3.
 
-The repository currently organizes Milestone 1 code under `src/crawling/` and its tests under `tests/crawling/`.
+Discovery is persisted before downstream processing. Each requested ID or discovered version receives an explicit outcome, so a failed download does not silently disappear. JSON/JSONL journals and atomic checkpoints support resuming an interrupted run. Request pacing, bounded retries, `Retry-After` handling and error logs limit the impact of remote-service failures. Before parsing, reconciliation checks that every discovered version has a source-status record.
+
+The working corpus is organized by paper and version:
 
 ```text
-arXiv-Project/
-├── src/
-│   ├── __init__.py
-│   └── crawling/
-│       ├── __init__.py
-│       ├── pipeline.py
-│       ├── discovery.py
-│       ├── downloader.py
-│       ├── processor.py
-│       ├── metadata.py
-│       ├── reference_crawler.py
-│       ├── stats.py
-│       ├── config.py
-│       └── logger.py
-├── tests/
-│   └── crawling/
-├── docs/
-├── report/
-├── requirements.txt
-└── README.md
+corpus/<paper-key>/
+  metadata.json
+  references.json
+  v1/source_status.json
+  v1/*.tex, *.bib, *.bbl
+  ...
 ```
 
-The M1 entry point is:
+M1 keeps raw references without an arXiv ID in the working corpus. Only references with a non-null `ref_arxiv_id` can become M3 matching candidates. Semantic Scholar publication metadata and the cited paper's first arXiv submission date remain separate fields.
 
-```bash
-python -m src.crawling.pipeline
-```
+## 4. M2 — parsing and structural extraction
 
-## 4. Pipeline architecture
+`src/parsing/cli.py` selects papers from the local M1 corpus. `src/parsing/pipeline.py` gathers each version's files, parses the LaTeX structure, extracts BibTeX entries and citation mappings, normalizes text and hierarchy nodes, deduplicates content across versions, then validates the result. Source-less and partially parsed versions retain explicit status and diagnostics.
 
-The pipeline has two phases.
+M2 exports range-level `elements.jsonl`, `hierarchy.jsonl` and `bibtex.jsonl`. `elements` contains unique content nodes such as headings, sentences, formulas and figures. `hierarchy` records parent links and the version in which each node appears. `bibtex` contains normalized citation metadata keyed by `(arxiv_id, citation_key)`. Provenance, version manifests, validation reports, statistics and benchmarks accompany the main tables. Publication batches are merged into deterministic outputs to keep memory bounded.
 
-### 4.1. Discovery barrier
+## 5. M3 — labeling, ranking and evaluation
 
-The first phase normalizes and deduplicates input IDs, queries the arXiv API, resolves paper metadata, identifies all available versions, and persists discovery results.
+`src/matching/` loads normalized M2 BibTeX entries and M1 references. Candidate generation pairs an entry only with arXiv-keyed references from the same citing paper; duplicate reference IDs are removed. A paper with no candidates still yields prediction rows with null candidate columns.
 
-For ordinary ID batches, each requested ID receives a terminal result such as `found`, `not_found`, or a failure status. Cross-month range discovery may use a date stream and persists the papers and failures returned by that stream without materializing every absent candidate ID.
+Five manually reviewed publications per member form the manual pool: three train, one valid and one test. The pool contains 25 papers, 765 confirmed matches and 50 reviewed `no_match` entries. Each official manual paper has at least 20 confirmed matches and each member at least 100. A fixed rule, calibrated on manual validation at threshold `0.43`, labels 2,495 different papers. These automatic labels are pseudo-labels and are stored separately from manual labels. The official split is by publication: 2,500 train, 10 valid and 10 test, with no paper crossing partitions.
 
-### 4.2. Downstream processing
+Each candidate receives 26 numeric features: eight title, six author, nine bibliographic or missingness, and three interaction features. Titles and names are normalized consistently; DOI equality is used only when both DOI values exist. Missing similarity values become zero alongside explicit missingness flags. Word and character TF-IDF vocabularies are fit on training publications only. The three evaluated rankers are a fixed rule baseline, Logistic Regression and Random Forest. Model and threshold selection use validation data; test data is reported afterward. The [model selection report](m3_model_selection.md) records the decision; the [evaluation report](m3_evaluation_analysis.md) defines and justifies all 26 features and analyzes the results.
 
-After discovery completes, the pipeline downloads and processes each version, saves paper metadata, and crawls references. Independent papers or versions should continue when another item fails, provided the failure is recorded.
+`predictions` has one row per BibTeX entry in every selected M3 publication. `groundtruth_arxiv_id` is null for `no_match`, and `cand_1` through `cand_5` hold ranked reference IDs or null when fewer candidates exist. MRR@5 averages reciprocal rank only over entries with a confirmed matching reference. No-match precision, recall and F1 evaluate a separate thresholded rejection decision.
 
-The pipeline is resumable. Progress is persisted in JSON/JSONL journals and run-state files so completed work can be reused after interruption.
+## 6. Published data contract
 
-## 5. Module responsibilities
+The group and each member package expose six Parquet configurations. Member packages filter all tables by the citing `arxiv_id`; the `references` table is never filtered by `ref_arxiv_id`.
 
-| Module | Responsibility |
-|---|---|
-| `src/crawling/discovery.py` | Resolve input IDs, paper metadata, and available versions. |
-| `src/crawling/downloader.py` | Download versioned source/PDF files, apply rate limits, retry transient failures, and verify integrity. |
-| `src/crawling/processor.py` | Safely extract source archives and retain `.tex`, `.bib`, and `.bbl` files. |
-| `src/crawling/metadata.py` | Normalize paper metadata and construct stable corpus paths. |
-| `src/crawling/reference_crawler.py` | Retrieve and persist reference metadata from Semantic Scholar. |
-| `src/crawling/reference_enrichment.py` | Resolve arXiv candidate submission metadata without confusing it with publication metadata. |
-| `src/crawling/reconciliation.py` | Audit that every discovered version has an explicit source-status record. |
-| `src/crawling/pipeline.py` | Coordinate discovery, source processing, reference crawling, checkpoints, and resume. |
-| `src/crawling/stats.py` | Collect runtime, memory, disk, throughput, and status metrics. |
-| `src/crawling/config.py` | Resolve paths, API settings, retry defaults, and request pacing. |
-| `src/crawling/logger.py` | Configure application logging to the console and log files. |
-
-## 6. Data contracts
-
-### 6.1. Paper metadata
-
-One normalized record is stored for each base arXiv paper:
-
-| Field | Type | Description |
+| Table | Key | Contents |
 |---|---|---|
-| `arxiv_id` | string | Base arXiv ID without a version suffix. |
-| `title` | string | Paper title. |
-| `authors` | list of strings | Author names. |
-| `submission_date` | ISO date string | Initial submission date. |
-| `revised_dates` | list of ISO date strings | Dates of later versions. |
-| `venue` | nullable string | Publication venue when available. |
+| `papers` | `arxiv_id` | Paper title, authors, submission and revision dates, venue |
+| `references` | `(arxiv_id, ref_arxiv_id)` | Cited-paper title, authors, first arXiv submission date, Semantic Scholar ID |
+| `elements` | `(arxiv_id, element_id)` | Parsed content kind and text |
+| `hierarchy` | `(arxiv_id, version, element_id, parent_id)` | Parent–child relationship per version |
+| `bibtex` | `(arxiv_id, citation_key)` | Entry type, title, authors, year, DOI, journal and URL |
+| `predictions` | `(arxiv_id, citation_key)` | Partition, nullable ground truth and five ranked candidates |
 
-### 6.2. Reference metadata
+The public `references` table has the required six fields. M1 working records can additionally carry `ref_doi`, `ref_publication_year` and `ref_venue` for M3 feature generation. Keeping these fields in the working corpus avoids conflating publication metadata with arXiv submission metadata.
 
-The working corpus retains all references returned by Semantic Scholar. The normalized reference table contains records for references with an arXiv ID:
+## 7. Reproducibility and validation
 
-| Field | Type | Description |
-|---|---|---|
-| `arxiv_id` | string | ID of the citing paper. |
-| `ref_arxiv_id` | string | ID of the cited paper. |
-| `ref_title` | string | Cited paper title. |
-| `ref_authors` | list of strings | Cited paper authors. |
-| `ref_submission_date` | nullable ISO date | First arXiv submission date only; never a Semantic Scholar publication date or year. |
-| `ref_s2_id` | string | Semantic Scholar paper ID. |
+Run M1 before M2, reconcile version statuses, then complete manual M3 review before automatic labeling and model fitting. The pipeline validates input keys, same-paper candidates, publication-level splits, manual quotas, schema versions and Parquet packages. M1 records discovery and source outcomes; M2 records structural validation, statistics and benchmarks; M3 records split, feature, model and package-validation reports.
 
-References without an arXiv ID remain in the local working corpus even when they are not included in this table.
-
-`references.json` schema version 2 also carries the following working fields for
-M3 enrichment. They are intentionally not added to the required public
-six-table schema: `ref_doi`, `ref_publication_date`,
-`ref_publication_year`, `ref_venue`, `ref_arxiv_last_updated_date`, and field
-provenance such as `ref_doi_source`. Semantic Scholar supplies bibliographic
-publication metadata; the separate arXiv enrichment pass supplies
-`ref_submission_date` from the cited paper's first arXiv submission. Missing
-scalars are JSON `null`, never sentinel strings.
-
-### 6.3. Version processing status
-
-Each version keeps a status record containing the source type, archive size, raw size, retained size, retained files, and any processing error. The relevant statuses include:
-
-- `ok`: at least one TeX file was retained;
-- `no_tex`: the source was valid but contained no TeX file;
-- `missing`: the expected archive was unavailable;
-- `extract_error`: the archive could not be processed.
-
-## 7. Working corpus layout
-
-The corpus is stored outside the repository. The logical layout is:
-
-```text
-corpus/
-└── 2310-12345/
-    ├── metadata.json
-    ├── references.json
-    └── v1/
-        ├── source_status.json
-        ├── main.tex
-        ├── references.bib
-        └── references.bbl
-```
-
-A version may contain multiple `.tex`, `.bib`, and `.bbl` files. Their relative paths are preserved. A version without usable TeX still has a status record and is not silently discarded.
-
-Before M2, `python -m src.crawling.reconciliation --corpus-dir <corpus>` must
-report zero `missing_version_records`. The report distinguishes an absent record
-from an explicit `ok`, `no_tex`, `missing`, or failed status so a full rebuild
-can be resumed safely and audited later.
-
-## 8. Inputs, outputs, and configuration
-
-The CLI accepts exactly one input source:
-
-- one ID range using `--start-month`, `--start-id`, `--end-month`, and `--end-id`;
-- a CSV file containing `start_month`, `start_id`, `end_month`, and `end_id`;
-- a text file containing one arXiv ID per line.
-
-Typical run artifacts are stored in the configured output directory:
-
-```text
-outputs/<run>/
-├── input.json
-├── discovery.jsonl
-├── manifest.jsonl
-├── run_state.json
-└── summary.json
-```
-
-Important environment variables are:
-
-| Variable | Purpose | Default |
-|---|---|---|
-| `ARXIV_DATA_DIR` | Working corpus location | `../data/corpus` |
-| `ARXIV_OUTPUT_DIR` | Default run output location | `outputs/run-001` |
-| `ARXIV_LOG_DIR` | Log location | `logs` |
-| `ARXIV_USER_AGENT` | HTTP client identification | `ArxivProject/1.0` |
-| `SEMANTIC_SCHOLAR_API_KEY` | Semantic Scholar authentication | unset |
-
-`S2_API_KEY` and `SEMANTIC_SCHOLAR_API_KEYS` are also supported for Semantic Scholar authentication.
-
-## 9. Reliability and external services
-
-- Use the arXiv API for targeted discovery.
-- Download versioned sources through `export.arxiv.org/src/{versioned_id}`.
-- Use a descriptive User-Agent. Source downloads start concurrently by default
-  and pause through the shared limiter only after HTTP 429; explicit pacing can
-  be enabled with `--request-interval`.
-- Apply bounded retries with exponential backoff to transient failures.
-- Respect `Retry-After` and pause after repeated rate-limit responses.
-- Verify downloaded files using their integrity markers and SHA-256 checksums.
-- Use the PDF endpoint as a fallback when source retrieval returns a missing-source response.
-- Preserve failure records and continue independent work where possible.
-- Write checkpoints atomically so interrupted runs can be resumed.
-- Never commit API keys or other secrets.
-
-## 10. Testing and reproducibility
-
-Tests are grouped under `tests/crawling/` and cover configuration, discovery, downloading, processing, metadata, references, statistics, and pipeline integration.
-
-Run the complete suite with:
-
-```bash
-pytest
-```
-
-An end-to-end run records its input fingerprint, configuration, status, failures, timings, and resource measurements. Reproduction requires the same input, configuration, code revision, and external API assumptions.
-
-## 11. Performance measurement
-
-The M1 implementation measures or reports:
-
-- discovery, source, and reference processing time;
-- end-to-end wall time;
-- average and peak memory usage;
-- disk growth and final output size;
-- paper and version counts;
-- source size before and after filtering;
-- reference retrieval success and failure counts;
-- retry and rate-limit metrics.
-
-Detailed benchmark results and interpretation belong in the milestone report. This document only defines the measurements required by the implementation.
-
-## 12. Integration rules
-
-- Keep source code and working corpus separate.
-- Use stable base IDs and version IDs throughout the pipeline.
-- Do not silently discard papers, versions, references, or failure records.
-- Keep paths configurable; do not depend on developer-specific absolute paths.
-- Update tests and documentation together with interface changes.
-- Keep API keys and local environment files out of version control.
+The main entry points are `python -m src.crawling.pipeline`, `python -m src.parsing.cli` and the commands in [the M3 workflow](../src/matching/README.md). Reproducing the results requires the frozen ID lists, the same M1/M2 input snapshot, code and schema versions, configuration, random seeds and external API assumptions. Secrets and generated data remain outside version control.

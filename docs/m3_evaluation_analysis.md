@@ -1,28 +1,18 @@
-# M3 evaluation and analysis guide
+# M3 evaluation and analysis
 
-This guide connects the final M3 results to the lecturer's two grading areas: **ML Pipeline Implementation** (cleaning, labeling, feature engineering, modeling) and **Evaluation & Analysis** (correct MRR, feature justification, interpretation). Generated-output paths below are relative to `$DATA_ROOT/m3/`.
+M3 ranks arXiv references for BibTeX citations extracted from the same citing paper. Its reported results cover selected publications with reviewed manual labels and rule-generated automatic labels. This distinction matters: manual results test the matcher against human review, while automatic results also measure agreement with the rule that produced those labels.
 
-## 1. What is predicted?
+## 1. Prediction and experimental design
 
-For each citing publication, the system takes its parsed BibTeX entries from M2 and its arXiv-keyed references from M1. It generates `(entry, reference)` candidates **within that publication**, cleans the fields consistently, scores 26 features, and ranks up to five references. The final `predictions` table has one row per processed BibTeX entry, `partition`, nullable `groundtruth_arxiv_id` and nullable `cand_1`–`cand_5`. Null candidates fill ranks when a paper has fewer than five references.
+Each candidate pairs one BibTeX entry from M2 with one arXiv-keyed M1 reference in the same publication. After cleaning the metadata, the system computes 26 features and ranks up to five references. The `predictions` table contains one row per selected BibTeX entry, its partition, nullable `groundtruth_arxiv_id` and nullable `cand_1`–`cand_5`.
 
-The official matching-label count is the number of confirmed **entry–reference pairs**. Our 815 reviewed manual entry rows include 765 such pairs and 50 `no_match` rows retained for coverage and training diagnostics. No-match rows do not satisfy the manual quota or enter MRR's query set. The code checks at least 20 matches in each of the 25 official manual papers and at least 100 per member. The 2,495 automatic papers exceed the 10%-of-remaining-papers requirement; 393 had no match from the heuristic, which is permitted by the lecturer's later Q&A.
+The manual pool contains 25 papers and 815 reviewed entries: 765 confirmed matches and 50 `no_match` entries. A fixed rule with threshold 0.43, chosen on manual validation, labeled 2,495 separate papers. The official publication-level split contains 2,500 train, 10 valid and 10 test papers. Word and character TF-IDF fit on training publications only. Logistic Regression and Random Forest train on positive and hardest-negative pairs; the fixed rule remains the baseline. Each model's rejection threshold is calibrated on manual validation, and model selection uses overall validation before test results are reported.
 
-## 2. Why the pipeline order matters
+## 2. Metrics and evaluation sets
 
-1. Review and validate manual labels on a publication-level manual split.
-2. Build features for that manual split, then select the **fixed rule-based** auto-label threshold (`0.43`) on manual valid. No learned model provides automatic labels.
-3. Automatically label 2,495 different papers, then build the official paper-level train/valid/test split. Each member contributes one manual and one automatic paper to valid and to test.
-4. Fit the 26-feature pipeline on training publications only. The word/character TF-IDF vocabularies never fit valid/test. Train Logistic Regression and Random Forest using positive and hardest-negative training pairs; keep the fixed rule baseline.
-5. Calibrate each model's no-match threshold on manual valid; compare model rankings on overall valid; export top-five predictions using the chosen model. Test is reported afterward.
+For entries with a confirmed match, `MRR@5 = (1/|Q|) Σ_q RR@5(q)`, where `RR@5(q) = 1/r` when the correct reference is at rank `r ≤ 5` and zero otherwise. `Q` excludes `no_match` entries; MRR is undefined when `Q` is empty. No-match F1 separately evaluates whether the best candidate score falls below a calibrated rejection threshold. The ranked `cand_1`–`cand_5` columns are not thresholded decisions.
 
-The split unit prevents the same citing paper appearing in multiple partitions. The automatic labels are still correlated with the rule baseline, so high accuracy against them is not independent evidence of correctness.
-
-## 3. Metrics and exact denominators
-
-`MRR@5 = (1/|Q|) Σ_q RR@5(q)` for matching entries `Q`; `RR@5(q) = 1/r` if its true reference ranks at position `r` from 1 to 5, else 0. `no_match` is excluded from `Q`, even though it remains an entry row. If `Q` is empty, MRR is undefined. The separate no-match F1 treats rejection as a thresholded decision. It must not be described as the score of the unthresholded `cand_1`–`cand_5` output.
-
-| Partition/source | All evaluated entries | Matching MRR queries | No-match entries |
+| Partition/source | Evaluated entries | MRR queries | `no_match` entries |
 |---|---:|---:|---:|
 | Valid/manual | 163 | 150 | 13 |
 | Valid/automatic | 194 | 114 | 80 |
@@ -31,49 +21,85 @@ The split unit prevents the same citing paper appearing in multiple partitions. 
 | Test/automatic | 167 | 77 | 90 |
 | Test/overall | 333 | 229 | 104 |
 
-All three rankers achieve valid and test MRR@5 = **1.0000** on these query sets. On the independently reviewed **manual test**, all 152 matching references rank first. All three have manual-test no-match F1 = **1.0000** at their selected thresholds. These are the exact measured results on the chosen sample; they do not establish expected performance on arbitrary papers.
+All three rankers achieved MRR@5 = **1.0000** on the valid and test query sets. On manual test, all 152 confirmed matches ranked first, and all three models achieved no-match F1 = **1.0000** over 166 reviewed entries at their selected thresholds. These are measured results for the selected papers and candidate lists.
 
-## 4. Why these features?
+## 3. Feature evidence
 
-The [26-feature registry](m3_feature_registry.md) gives exact definitions. Title similarity handles text variation; author identity helps disambiguate similar titles; DOI is an exact identifier when present; year and venue add context; missingness and interaction flags prevent the model from treating absent metadata as a genuine contradiction. Word/character TF-IDF is fit only on training publications, so this approach uses no external corpus or pretrained model.
+The 26 features cover title similarity (8), author similarity (6), bibliographic information and missingness (9), and interactions (3). Title measures handle spelling, order and LaTeX variation; author signals help distinguish similar titles; DOI is a strong but sparse exact identifier; year and venue add context. Missingness flags separate absent metadata from a real conflict. TF-IDF uses no external corpus or pretrained model.
 
-For a descriptive check, compare the **765 manually confirmed positive pairs** with **one hardest rule-scored negative candidate per matching query** in the manual candidate matrix. The medians and counts are:
+### Definitions and rationale for all 26 features
 
-| Feature | True pairs | Hardest negatives | Interpretation |
-|---|---:|---:|---|
-| Title Jaccard, median | 1.000 | 0.167 | Titles separate these selected pairs strongly. |
-| Word TF-IDF title cosine, median | 1.000 | 0.169 | Similar pattern after train-only vectorization. |
-| Author Jaccard, median | 0.500 | 0.000 | Authors provide a useful second signal. |
-| BibTeX-author coverage, median | 0.700 | 0.000 | Partial author lists can still match. |
-| Exact DOI, count | 98/765 | 0/765 | Strong but sparse. |
-| Exact year, count | 546/765 | 587/765 | Year alone does not disambiguate hard candidates. |
+The input is a candidate `(BibTeX entry, reference)` pair from one citing paper. Titles and venues are converted from LaTeX to normalized Unicode tokens; author names become normalized `family|initials` strings. All 26 values are numeric. A missing comparison returns zero, with separate indicators where defined. The feature schema is version 2.0 in `src/matching/features.py`.
 
-This is **not** a feature ablation, importance estimate, or random-sample generalization result. The negative set was selected for difficulty, and the manual papers were selected for enough matches. No individual feature can be credited with a measured MRR gain from these data alone.
+**Title (8).** Exact agreement is useful when metadata is clean; several softer measures address shortened, reordered, misspelled or noisy titles.
 
-## 5. Model selection and result interpretation
-
-The [selection note](m3_model_selection.md) records the predeclared rule: maximum overall valid MRR@5, then overall valid no-match F1 on a tie. All three models tie at MRR@5 = 1.0000 over 264 valid matches. Logistic Regression's F1 = 0.994652 narrowly exceeds the rule baseline's 0.994595 and Random Forest's 0.989247. The difference from the rule baseline is only about 0.000058, so the model choice is procedural, not evidence of a substantial improvement. Manual-valid F1 is 1.0000 for Logistic Regression and 0.9600 for the other two; all manual-test F1 values are 1.0000.
-
-The learned models fit 136,094 rows instead of 2,710,470 training candidate rows (94.98% fewer), while valid/test ranking uses full candidates. This is a compute-management design. Without an equal-hardware timing comparison or an ablation, do not claim training is a measured percentage faster or hard-negative selection improves MRR.
-
-## 6. Limits and concrete error analysis
-
-The reviewed test set has only five manual papers, chosen under a high-match quota. Its perfect ranking result is real for these 152 matching entries but may overstate performance on sparse or noisy publications. The test set was viewed during development and is not fully blind. Avoid tuning further against it.
-
-Automatic labels are generated by the rule baseline. For example, automatic-valid paper `2605.00476` and key `Launay:2025lnc` have a pseudo-match to `2502.06783`, even though the BibTeX title refers to another arXiv work (`2512.14649`) absent from that paper's candidate list. This is a pseudo-label quality issue, not a manual-test model failure. It demonstrates how same-author metadata can mislead a heuristic and why automatic-valid/test scores should be marked as **agreement with pseudo-labels**. A future audit should randomly review automatic matches and no-match entries before making corpus-wide accuracy claims.
-
-One manual-valid `no_match` (`2608.02508 / wu2020rag`) has a title and year similar to reference `2005.11401` but a different author. The rule and forest classify it as a match at their selected thresholds, whereas Logistic Regression agrees with the current manual review. This illustrates why author signals and explicit no-match assessment matter. Human review should resolve disputed labels before any final accuracy interpretation.
-
-## 7. Reproducibility and submission evidence
-
-The result reports are `labels/manual/assembly_report.json`, `labels/automatic/auto_label_report.json`, `official/split_report.json`, `official/feature_report.json` and `official/models-v2/*.json`. The `official/source_tables/source_report.json` records **25,000 papers, 411,635 references, 12,647,754 elements, 15,917,059 hierarchy rows, 1,056,340 BibTeX entries and 115,223 predictions**. All five `member_dataset_validation.json` reports have `passed: true`.
-
-The [official M3 statement](https://hcmus-cs-ta.github.io/lab-book/intro-ds/statement/matching/) is the authoritative rubric. The teacher's later Q&A clarifies that manual quotas and MRR count **confirmed matching pairs**, while an entry without a reference is not a valid MRR sample. Documenting this distinction, the feature rationale, the validation-based selection rule and the pseudo-label limitation directly supports the Evaluation & Analysis criterion.
-
-| Rubric area | Final evidence | Presentation focus |
+| Feature | Definition | Reason for inclusion |
 |---|---|---|
-| ML pipeline implementation | Cleaning and 26-feature definitions in the [feature registry](m3_feature_registry.md); manual quota and rule-based automatic-label reports; train-only TF-IDF, three model reports, exported predictions and six validated Parquet tables | Show the order of labeling, splitting, feature generation, model fitting and ranking. |
-| Evaluation & Analysis | Exact match-only MRR formula and denominators above; manual/automatic comparison; feature rationale and descriptive hard-negative analysis; validation-based model selection and concrete pseudo-label limitation | Put the comparison, formula, scope and limitation visibly on the poster. |
-| Data and reproducibility | Publication split report, per-member quotas, CLI workflow, versioned feature/cleaning schemas, five passing member validations and measured Parquet row counts | Link the dataset card and the six Parquet configurations. |
+| `title_exact` | 1 when both nonempty cleaned titles are identical. | Direct identity evidence with low ambiguity. |
+| `title_jaccard` | Shared unique title tokens / tokens in either title. | Retains word overlap when order changes. |
+| `title_edit_similarity` | 1 − Levenshtein distance / longer cleaned-title length. | Captures small character-level errors. |
+| `title_token_set_ratio` | RapidFuzz token-set score divided by 100. | Tolerates reordered or extra title words. |
+| `title_word_tfidf_cosine` | Cosine of word unigram/bigram TF-IDF vectors. | Gives informative words and short phrases more weight. |
+| `title_char_tfidf_cosine` | Cosine of character `char_wb` 3–5-gram TF-IDF vectors. | Retains partial similarity across misspellings or malformed words. |
+| `title_length_ratio` | Shorter / longer cleaned-title character length. | Signals truncation or extra text; cannot establish identity alone. |
+| `title_token_containment` | Shared unique tokens / size of the smaller title-token set. | Recognizes a short title contained in a longer noisy string. |
 
-No score can be guaranteed by documentation alone. The strongest defensible presentation explains **what was measured, on which entries, why the model was selected, and what the result does not establish**.
+**Authors (6).** Names provide identity evidence when titles are generic; coverage and sequence measures account for incomplete lists.
+
+| Feature | Definition | Reason for inclusion |
+|---|---|---|
+| `first_author_match` | 1 when both first normalized authors match. | Captures the most commonly cited author position. |
+| `last_author_match` | 1 when both last normalized authors match. | Adds evidence when the first author alone is shared by multiple works. |
+| `author_overlap_count` | Number of distinct normalized authors shared. | Separates one shared name from several shared names. |
+| `author_jaccard` | Shared authors / authors in either list. | Adjusts overlap for list length. |
+| `author_bib_coverage` | Shared authors / distinct BibTeX authors. | Allows a shortened reference list to match a fuller citation. |
+| `author_sequence_similarity` | Normalized Levenshtein similarity of ordered author strings. | Uses author order, which set measures discard. |
+
+**Bibliographic context and missingness (9).** DOI can identify a work directly; year and venue add weaker context. Missingness flags prevent an absent value from appearing to contradict a present one.
+
+| Feature | Definition | Reason for inclusion |
+|---|---|---|
+| `doi_exact` | 1 when both normalized DOI values exist and match. | Strong exact identifier when available. |
+| `year_exact` | 1 when both publication years exist and match. | Adds temporal support, but is weak alone. |
+| `year_abs_diff` | Absolute publication-year difference; 0 if either year is missing. | Distinguishes near from distant years when both are known. |
+| `venue_similarity` | RapidFuzz token-set score for cleaned journal and venue, divided by 100. | Adds publication-context evidence despite naming variation. |
+| `bib_title_missing` | 1 when the cleaned BibTeX title is absent. | Separates missing citation text from disagreement. |
+| `ref_title_missing` | 1 when the cleaned reference title is absent. | Separates missing candidate text from disagreement. |
+| `bib_authors_missing` | 1 when the BibTeX author list is empty. | Identifies unavailable citation-side author evidence. |
+| `ref_authors_missing` | 1 when the reference author list is empty. | Identifies unavailable reference-side author evidence. |
+| `year_missing` | 1 when either publication year is absent. | Disambiguates `year_abs_diff = 0` caused by missing data from an exact year match. |
+
+**Interactions (3).** These encode specific combinations that a single score does not express directly.
+
+| Feature | Definition | Reason for inclusion |
+|---|---|---|
+| `high_title_author` | 1 if title edit similarity ≥ 0.90 and author Jaccard ≥ 0.50. | Marks agreement of two complementary identity signals. |
+| `exact_title_year_conflict` | 1 if titles match exactly but known publication years differ. | Highlights a possible metadata conflict despite title agreement. |
+| `doi_match_title_missing` | 1 if DOI matches while either title is absent. | Keeps strong identifier evidence visible when title similarity is unavailable. |
+
+Word and character TF-IDF are fitted only on training publications. `year_exact` and `year_abs_diff` use publication year, never arXiv submission date. These rationales state the intended role of each feature; individual gains have not been measured.
+
+The following descriptive comparison uses 765 confirmed manual pairs and, for each matching query, one negative candidate with the highest rule score:
+
+| Measure | True pairs | Selected hard negatives | Reading |
+|---|---:|---:|---|
+| Median title Jaccard | 1.000 | 0.167 | Titles separate these pairs strongly. |
+| Median word TF-IDF title cosine | 1.000 | 0.169 | The train-fitted representation shows the same pattern. |
+| Median author Jaccard | 0.500 | 0.000 | Authors add a second identity signal. |
+| Median BibTeX-author coverage | 0.700 | 0.000 | Shortened author lists can still match. |
+| Exact DOI matches | 98/765 | 0/765 | Strong when present, but sparse. |
+| Exact year matches | 546/765 | 587/765 | Year alone does not distinguish hard candidates. |
+
+In this sample, title and author measures separate confirmed pairs from the selected negatives, DOI gives exact evidence for relatively few pairs, and year also matches many hard negatives. This supports using title and author signals together while treating year as context rather than a deciding signal. Missingness and interaction features address edge cases by design; their incremental value would require an ablation study. The negatives were deliberately difficult and the manual papers were chosen for enough matches, so these comparisons do not estimate full-corpus performance or each feature's effect on MRR.
+
+## 4. Model result and error analysis
+
+All models tied at validation MRR@5 = 1.0000 over 264 matches. Logistic Regression was selected because its overall validation no-match F1, **0.994652**, narrowly exceeded the rule baseline's **0.994595** and Random Forest's **0.989247**. The difference from the rule is about 0.000058. The [model selection report](m3_model_selection.md) gives the decision rule and test results.
+
+One automatic-validation label illustrates a candidate-list limitation. For paper `2605.00476`, citation `Launay:2025lnc` was matched to `2502.06783` although its BibTeX title corresponds to `2512.14649`, which is absent from that paper's candidates. The resulting score measures agreement with a questionable pseudo-label, not independently verified correctness. In manual validation, `2608.02508 / wu2020rag` is a reviewed `no_match` with a title and year similar to reference `2005.11401` but a different author. The rule and forest accepted that reference at their chosen thresholds; Logistic Regression rejected it.
+
+The manual test comprises five papers selected under a high-match quota, not a random sample of the corpus. Its perfect MRR does not establish full-corpus accuracy, especially for sparse or noisy references. Test data was viewed during development, so it was not a fully blind holdout. The automatic labels also need an independent sample audit before corpus-wide accuracy can be estimated.
+
+## 5. Reproducibility
+
+The generated reports under `$DATA_ROOT/m3/` include `labels/manual/assembly_report.json`, `labels/automatic/auto_label_report.json`, `official/split_report.json`, `official/feature_report.json` and `official/models-v2/*.json`. The source-table report records **25,000 papers, 411,635 references, 12,647,754 elements, 15,917,059 hierarchy rows, 1,056,340 BibTeX entries and 115,223 predictions**. All five member dataset validation reports passed. The [technical specification](technical_specification.md) describes the data contracts and processing flow.
