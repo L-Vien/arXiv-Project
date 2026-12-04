@@ -1,0 +1,60 @@
+{
+  "ranges": {
+    "range-01": {
+      "input_fingerprint": "6e5f441026dd828dc89d736112776bc4f9b388af2b8edc598b67c3e26e407c3e",
+      "run_id": "run-20261120T180849Z-7bc321c7",
+      "sha256": {
+        "discovery.jsonl": "58080a656d3cf5e17150dc8f48013ec5c8b209094b15c8cb0454f79afb288794",
+        "input.json": "2e63d4df792facc30a629607b3c27c98d2b2fce42fe0c92daf285a1d662f803a",
+        "manifest.jsonl": "bc2b1b1c2291ee3f05c4ca76b74f27d8a91760c39a63e277fb2805d124f3dddf",
+        "run_state.json": "85758fee6bd2313d1febd03661d436cd74263086a0dba5d30398de1f31e46422",
+        "summary.json": "bb3b8370833ecb1baa66b4c4d43127acb532d2056d3a10977e2ebadb80d25bcd"
+      }
+    },
+    "range-02": {
+      "input_fingerprint": "68ff74073bf0b58edfe02c6befec0d2fc404b390332be1bdee32bdd94b74425c",
+      "run_id": "run-20261120T214609Z-a9d0c1c3",
+      "sha256": {
+        "discovery.jsonl": "313bc3f2ab1b5a75eb0a35407c1b9d464d5a37d93c317483037b454c23bf6d12",
+        "input.json": "01142b88e62057649d56509f2730a191f8f118d0975bc54af70eb8376a2e0067",
+        "manifest.jsonl": "8c5957c79f519797237219ebfe58cd6eb3702989ecaad22357426a889eedc4b2",
+        "run_state.json": "8410ee74c67cce0f2c126cc6b7b9107bf87785fb31adda1dd4f8157d2077bd89",
+        "summary.json": "5fdc02502d677646760585097091809d8ced87954efa0c4b072798fd3db266a0"
+      }
+    },
+    "range-03": {
+      "input_fingerprint": "2c31dd58a3cd35f74f6968759c8ddd9b42e4c81df39f0c2d6a0adbbc1c9d22e5",
+      "run_id": "run-20261121T012352Z-615b38fc",
+      "sha256": {
+        "discovery.jsonl": "20bd55f21c8b5506323c1b2b93b8bfbb376938075ca5db3acdc611baf9ffeb2c",
+        "input.json": "0fa8db296a96d1a20f51c5921442c201557f92f58fc9d7425d536b397867edee",
+        "manifest.jsonl": "b11606e00d9e367a11de73f98a0db7972197734badeb2b9640a062a7631b37de",
+        "run_state.json": "257d652496b153edc6dbaca18f7ba870a858ebbbd5044cc9c6dc6a39737ca004",
+        "summary.json": "a24ef62238f51225dc1b68afffcb727afcfcea1716a18e7ac0c571806665f5eb"
+      }
+    },
+    "range-04": {
+      "input_fingerprint": "2e61ea29a070a2e5261849c2bc4f673c75c35cc6d166b680eefec46b335a0bf2",
+      "run_id": "run-20261122T030122Z-70981f84",
+      "sha256": {
+        "discovery.jsonl": "9e442d87280d347f2fc1818d0079a42de40d22340b85d4be1caa504bd3efcadd",
+        "input.json": "bc5234d46013def30a74c908bccb4238aac530608a810b6af78576f6107d62a0",
+        "manifest.jsonl": "5f3ec5641499fad35ccbf4defe90562b0e68d8824ac49215443bd3f4eadd44d4",
+        "run_state.json": "01463efd9f8020e3ba750f2d1996c55b347b5e6fb8cc4fa80b302cdcbfef0e99",
+        "summary.json": "99bda7e1526cd65bf756f1658995474cf0517e46acbfe28ffc449b332607a9cb"
+      }
+    },
+    "range-05": {
+      "input_fingerprint": "345d59f6896b70b00dffaba23a9f65ab7fd3efce9a567829311acf82267eee6e",
+      "run_id": "run-20261121T181757Z-816a8547",
+      "sha256": {
+        "discovery.jsonl": "2825af83254625b0cf7d0d9f4ed881f392d2aecc82c8a230bb25123ccf75e1da",
+        "input.json": "5fe68fd4fbd2989a035363271383d3c55e3a3f2153cacc2c6b139a761a3f2387",
+        "manifest.jsonl": "5dc009035ced976991cddc8eb4b9e1368860d64bd26539454274aa37ba51e1bd",
+        "run_state.json": "df38814069423c4279b3c7a28f8b59767013c8d8813ce9a359735978b8ca8a85",
+        "summary.json": "9f3c5650df470a96b83b205908aa70f8be78b876a611f22bb0bba420d7d76fab"
+      }
+    }
+  },
+  "source": "Official M1 run logs and corresponding corpus"
+}
